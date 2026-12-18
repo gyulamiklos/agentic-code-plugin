@@ -30,28 +30,30 @@ While developing the plugin itself, try a change without installing: `claude --p
 - **New project:** create an empty folder, open Claude Code in it, run `/agentic-code:06-project-setup new`. Answer the questions; review the file plan; approve.
 - **Existing project:** open Claude Code in the repo, run `/agentic-code:06-project-setup existing`. You get an audit table and a numbered list of proposals; pick what to apply. Changes land on a `chore/claude-setup` branch.
 - **Every day:** `/agentic-code:01-resume-work` at the start, `scripts/check.sh` before a commit (the pre-commit hook runs it anyway), `/agentic-code:02-save-work` at the end.
+- **While you are away:** `/agentic-code:04-unattended-run <spec>` plans a queue of small tasks with you, builds it under `unattended/`, checks it, and gives you the one command that starts it; the next morning it reviews what came out.
 
 ## What is inside
 
 | Skill | Invoked | What it does |
 |---|---|---|
-| `14-working-mode` | automatically | Context order (state file → `CLAUDE.md` → targeted search), token hygiene, subagent briefing, safety rules |
-| `15-quality-gate` | automatically, before code changes | Acceptance criteria, test first, one-command check, diff self-review, definition of done, stop rule; the test level scales with how big and how dangerous the change is, and a missing test is written down as test debt |
-| `17-git-workflow` | automatically, before branch/commit/PR | One change per repo and branch, commit style, permission for push and PR, cross-repo changes, branch cleanup |
-| `18-commit-writing` | automatically, when writing a commit, PR, code comment or README | Text a later agent can act on: exact values, root cause, what callers must change; a PR body under Problem, Change, Compatibility, Testing; comments say why; the project's own conventions win |
-| `16-match-the-codebase` | automatically, when writing code | Reuse before adding, no new dependency without asking, the file's idiom, what we never ship |
+| `01-resume-work` | `/agentic-code:01-resume-work [topic]` | Picks up work from the one-page `STATE.md`, checks it against git and open PRs; with team notes it starts from the digest of what changed and what waits for you |
+| `02-save-work` | `/agentic-code:02-save-work [summary]` | Writes the session's outcome into `STATE.md`, the decision and bug logs (decisions only when they guide future work), archives closed items, and keeps the README's "What's new" short; with shared notes it creates, checks and saves note files through `scripts/notes.py` |
 | `03-spec` | automatically for non-trivial changes, or `/agentic-code:03-spec <feature>` | Explore read-only, interview you about the hard parts, write a self-contained spec with tasks and an end-to-end check, implement it in a fresh session, review against it |
+| `04-unattended-run` | `/agentic-code:04-unattended-run [spec or goal]` | Plans a run of up to about ten hours while you are away: a queue of 30–40 minute tasks, each in a fresh headless session, started by a token-free dispatcher that waits out usage limits, respects dependencies and review points, writes a status page and never runs on the default branch; plus a preamble that keeps an unwatched agent honest and a morning review |
 | `05-orchestrate` | proposed by `03-spec` for large or multi-repo work, or `/agentic-code:05-orchestrate <spec>` | Splits a spec into a few independent chunks (or one per repo), fixes the interfaces first, lets one `implementer` subagent on Sonnet build each chunk in its own git worktree, then reviews, merges and checks; starts only after you agree |
-| `13-privacy-check` | automatically, in products with users | Four questions after every change; keeps published privacy documents true to the code |
-| `12-security-check` | on security-relevant changes, or when you ask "is this safe?" | A technology-independent checklist built on never trusting the client: access rules, roles, endpoints, payments, secrets, limits; reports only real flaws, ranked, with what an attacker can do |
+| `06-project-setup` | `/agentic-code:06-project-setup [new\|existing\|join]` | Interviews you and scaffolds a new project, audits an existing one and proposes and applies a restructure, or brings a new teammate into a project that has shared notes |
+| `07-improve-workflow` | `/agentic-code:07-improve-workflow [topic]` | A short retro: where time and tokens went, what reliable sources recommend, a few measured changes for you to pick, and a way to measure a change by replaying the same task on two sandbox clones |
+| `08-tidy-notes` | `/agentic-code:08-tidy-notes [area or note]` | With shared notes: lists old, stalled, ownerless and superseded items, checks each against the code and the pull requests, proposes changes with evidence in one table, and writes only after you agree |
 | `09-design` | automatically for UI work, or `/agentic-code:09-design <what>` | Websites, apps and dashboards that don't look machine-made: a `DESIGN.md` in the Google Stitch format, the surface's mode, a plan before code, copy that persuades honestly, a screenshot check; web, iOS, Android and Flutter |
 | `10-design-review` | after a large UI change, or `/agentic-code:10-design-review [what]` | Accessibility, craft, platform fit, generic patterns and copy, and a worst-case-data pass (long names, empty, huge, 200% text); ranked by severity with evidence; fixes only what you pick |
 | `11-seo` | automatically for public websites, or `/agentic-code:11-seo [page or URL]` | Classic and AI search (AI Overviews, ChatGPT, Perplexity, Claude, Copilot): server-rendered HTML, crawler access, content answer engines can quote, metadata, structured data, honest measurement |
-| `06-project-setup` | `/agentic-code:06-project-setup [new\|existing\|join]` | Interviews you and scaffolds a new project, audits an existing one and proposes and applies a restructure, or brings a new teammate into a project that has shared notes |
-| `01-resume-work` | `/agentic-code:01-resume-work [topic]` | Picks up work from the one-page `STATE.md`, checks it against git and open PRs; with team notes it starts from the digest of what changed and what waits for you |
-| `02-save-work` | `/agentic-code:02-save-work [summary]` | Writes the session's outcome into `STATE.md`, the decision and bug logs (decisions only when they guide future work), archives closed items, and keeps the README's "What's new" short; with shared notes it creates, checks and saves note files through `scripts/notes.py` |
-| `08-tidy-notes` | `/agentic-code:08-tidy-notes [area or note]` | With shared notes: lists old, stalled, ownerless and superseded items, checks each against the code and the pull requests, proposes changes with evidence in one table, and writes only after you agree |
-| `07-improve-workflow` | `/agentic-code:07-improve-workflow [topic]` | A short retro: where time and tokens went, what reliable sources recommend, a few measured changes for you to pick, and a way to measure a change by replaying the same task on two sandbox clones |
+| `12-security-check` | on security-relevant changes, or when you ask "is this safe?" | A technology-independent checklist built on never trusting the client: access rules, roles, endpoints, payments, secrets, limits; reports only real flaws, ranked, with what an attacker can do |
+| `13-privacy-check` | automatically, in products with users | Four questions after every change; keeps published privacy documents true to the code |
+| `14-working-mode` | automatically | Context order (state file → `CLAUDE.md` → targeted search), token hygiene, subagent briefing, safety rules |
+| `15-quality-gate` | automatically, before code changes | Acceptance criteria, test first, one-command check, diff self-review, definition of done, stop rule; the test level scales with how big and how dangerous the change is, and a missing test is written down as test debt |
+| `16-match-the-codebase` | automatically, when writing code | Reuse before adding, no new dependency without asking, the file's idiom, what we never ship |
+| `17-git-workflow` | automatically, before branch/commit/PR | One change per repo and branch, commit style, permission for push and PR, cross-repo changes, branch cleanup |
+| `18-commit-writing` | automatically, when writing a commit, PR, code comment or README | Text a later agent can act on: exact values, root cause, what callers must change; a PR body under Problem, Change, Compatibility, Testing; comments say why; the project's own conventions win |
 
 The `09-design` and `11-seo` skills each bring a checker you or Claude run on request, using only python3: `slop_check.py` finds code-level tells of generic design (animating everything, gradient text, disabled zoom, fonts from a CDN, inflated copy), and `seo_check.py` checks built pages or URLs for metadata, canonicals, headings, JSON-LD, images, text visible without JavaScript, `robots.txt` per search and AI crawler, and the sitemap.
 
@@ -74,9 +76,7 @@ Plus a **project guard** hook: if a project has `.claude/guard.json`, every shel
 
 ## What's new
 
-- **0.7.1 (2026-11-10):** `18-commit-writing`: commit messages, PR bodies, code comments and READMEs a later agent can act on (exact values, root cause, what callers must change). By Kadosa, see Credits. `17-git-workflow` loads it before writing any of these.
-- **0.7.0 (2026-11-08):** `05-orchestrate`: for a large or multi-repo spec, one Sonnet implementer per chunk in its own worktree; the main session reviews, merges and checks. Only on your yes. `07-improve-workflow` can measure it against working alone.
-- **0.6.1 (2026-11-08):** subagents get a model that fits the task; `03-spec` and `09-design` ask for mockups and diagrams; one-off data questions use a throwaway script.
+- **0.8.0 (2026-12-18):** skill names start with a number, the ones you type most first (`01-resume-work`, `02-save-work`, `03-spec` …); the old names are gone, so update any `CLAUDE.md` that names them. New `04-unattended-run`: plans and prepares an unattended run of up to ten hours.
 
 Older versions: see the commit history. Update with `/plugin marketplace update agentic-code-plugin`.
 
