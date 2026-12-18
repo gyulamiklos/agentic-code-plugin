@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one work chunk of a spec in its own git worktree, as part of the orchestrate skill. Gets a self-contained chunk brief (spec path, tasks, owned files, fixed interfaces, acceptance criteria, check command). Writes tests first, keeps the check green, commits locally on its own branch, and reports back. Never pushes, opens a PR, merges or touches files outside the chunk.
+description: Implements one work chunk of a spec in its own git worktree, as part of the 05-orchestrate skill. Gets a self-contained chunk brief (spec path, tasks, owned files, fixed interfaces, acceptance criteria, check command). Writes tests first, keeps the check green, commits locally on its own branch, and reports back. Never pushes, opens a PR, merges or touches files outside the chunk.
 model: sonnet
 ---
 

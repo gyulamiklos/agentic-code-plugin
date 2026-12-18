@@ -1,6 +1,6 @@
 # agentic-code-plugin
 
-Az `agentic-code` Claude Code plugin forrása: skillek, a guard hook és a `project-setup` sablonjai. Gyula saját projektjeihez készül, és később nyilvános lehet; GitHub-repó: `gyulamiklos/agentic-code-plugin` (nyilvános).
+Az `agentic-code` Claude Code plugin forrása: skillek, a guard hook és a `06-project-setup` sablonjai. Gyula saját projektjeihez készül, és később nyilvános lehet; GitHub-repó: `gyulamiklos/agentic-code-plugin` (nyilvános).
 
 Kezdés: `STATE.md` (hol tartunk, egy oldal). A plugin leírása a `README.md`-ben; ez a fájl csak az állandó korlátokat tartja.
 
@@ -36,4 +36,4 @@ git config core.hooksPath .githooks          # klónonként egyszer
 
 ## Munkamód
 Tömörítéskor tartsd meg a módosított fájlok listáját, a check parancsot és a nyitott döntéseket.
-Az agentic-code skillek érvényesek: `working-mode` mindig, `quality-gate` és `match-the-codebase` kódváltoztatás előtt (a skillek szövege itt kódnak számít), `spec` az egy mondatnál nagyobb változáshoz, `git-workflow` ág, commit vagy PR előtt. Munka eleje `/agentic-code:resume-work`, vége `/agentic-code:save-work`.
+Az agentic-code skillek érvényesek: `14-working-mode` mindig, `15-quality-gate` és `16-match-the-codebase` kódváltoztatás előtt (a skillek szövege itt kódnak számít), `03-spec` az egy mondatnál nagyobb változáshoz, `17-git-workflow` ág, commit vagy PR előtt. Munka eleje `/agentic-code:01-resume-work`, vége `/agentic-code:02-save-work`.

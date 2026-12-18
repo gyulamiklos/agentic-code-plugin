@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "project-setup", "templates", "scripts",
+SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "06-project-setup", "templates", "scripts",
                       "risk_level.py")
 
 # An invented web shop.

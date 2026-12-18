@@ -16,7 +16,7 @@ except ImportError:
     from tests.test_risk_level import MAP, Repo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "project-setup", "templates", "scripts",
+SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "06-project-setup", "templates", "scripts",
                       "test_debt.py")
 
 TEST_ONE = "python3 -m unittest discover -s tests -t . -k {name}"

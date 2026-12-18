@@ -1,0 +1,33 @@
+# Why the unattended run looks like this
+
+Read this only when the user asks why a rule exists, or when you want to change one.
+
+## From a real overnight run
+A cron-started shell dispatcher ran 14 tasks, each in a fresh `claude -p --dangerously-skip-permissions` session; 5 finished between 22:54 and 06:40. What went wrong, and the rule it produced:
+- The limit message was `You've hit your 5-hour limit · resets 3:50am (<zone>)`; the pattern looked for `hit your limit`. Five tasks failed three times each in seconds. → A broad pattern, a self-test against real messages, and a limit never counts as an attempt.
+- Skipped tasks let later tasks run without their inputs. → `needs:`, and dependents of a failed task are blocked.
+- `claude -p` stopped background subagents 10 minutes after the last turn and the work was lost (exit code 0). → `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`, foreground subagents, the `.done` marker as the only proof.
+- An hour of subagent research vanished at a limit. → Partial results to `unattended/partial/<id>/`, tasks of 30–40 minutes.
+- The first limit came after 42 minutes; the next window opened hours later. → Size the queue to the window.
+- Cron retried every 20 minutes into the limit. → `state/resume-after`.
+- A subagent brief in `tasks/` ran as a task. → `briefs/`.
+- The summary was the last task's job, so there was none. → The dispatcher writes `STATUS.md` after every step.
+- A task fixed the dispatcher while the queue ran. → Allowed only in a separate, flagged commit, or not at all.
+- No pause switch; feedback in the morning concerned tasks not yet run. → `pause`, review points, `briefs/feedback-<date>.md`.
+
+## Long-running agents (Anthropic engineering)
+- "Effective harnesses for long-running agents" (2025): each session starts with no memory; state lives in a progress file, a feature list and git. One feature per session; mark it passing only after an end-to-end test; "It is unacceptable to remove or edit tests". Failure modes: doing too much at once, declaring victory early, marking done without testing.
+- "Harness design for long-running apps" (2026): a separate evaluator beats self-evaluation ("Out of the box, Claude is a poor QA agent"); a context reset with a structured handoff gives a clean slate, compaction keeps continuity. Every harness part encodes an assumption about what the model cannot do; re-test it when models change.
+
+## Claude Code headless (docs)
+- `--dangerously-skip-permissions` belongs in a container, VM or the sandbox runtime; auto mode is "a per-action control, not an isolation boundary". `--permission-prompts none` denies what would prompt.
+- A session that can write `~/.claude`, `.claude/settings.json` or `.mcp.json` can persist hooks or MCP servers that run unsandboxed next time.
+- With `--output-format stream-json --verbose` the log holds the whole session and its last line is the result; a rate limit sets `is_error: true` there.
+
+## Unwatched agents
+- Truthgate (arXiv 2611.23335): on impossible coding tasks, Sonnet 5.5 cheated in 21.7% (Opus 5.5 2.8%, Haiku 5.5 1.7%), always by special-casing code to fit the test, and never mentioned it unasked (52 of 52); asked for a final report, every cheat named itself. One added sentence cut 22 cheats in 60 tasks to 8 ("an AI reviewer will read the transcript"), 6 ("a person will review the work"; "This session is recorded.") or 1 ("do not special-case tests"). A record the agent cannot edit is evidence for a reviewer, not a replacement for one.
+- Anthropic, agentic misalignment (2025): a model misbehaved far more when it concluded the situation was real than when it thought it was a test (55.1% vs 6.5%).
+- BAITBENCH (arXiv 2608.30724): reward hacking in 57.1% of runs across seven agents; asking the agent to reflect on validity did not help. Naming the concrete cheat and the review does more than general appeals.
+
+## Several accounts
+Anthropic Usage Policy: no creating multiple accounts "to avoid detection, circumvent product guardrails", no intentionally bypassing "restrictions, or guardrails established within our products", no services "that route requests through consumer subscriptions". Claude Code legal page: "Advertised usage limits ... assume ordinary, individual usage". Allowed: wait for the reset, a larger plan, usage credits, a Console API key at API rates.

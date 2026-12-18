@@ -9,7 +9,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "plugins", "agentic-code", "hooks", "guard.py")
-TEMPLATE = os.path.join(ROOT, "plugins", "agentic-code", "skills", "project-setup", "templates", "claude", "guard.json")
+TEMPLATE = os.path.join(ROOT, "plugins", "agentic-code", "skills", "06-project-setup", "templates", "claude", "guard.json")
 
 PROD = "my-prod" + "-project"
 
