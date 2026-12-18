@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only, fresh-context review of a diff against a spec or acceptance criteria, for the orchestrate skill, the spec review step and the quality gate's independent review. Reports only gaps that affect correctness or the stated requirements, each with file:line evidence. Changes nothing.
+description: Read-only, fresh-context review of a diff against a spec or acceptance criteria, for the 05-orchestrate skill, the 03-spec review step and the quality gate's independent review. Reports only gaps that affect correctness or the stated requirements, each with file:line evidence. Changes nothing.
 model: inherit
 tools: Read, Grep, Glob, Bash
 ---

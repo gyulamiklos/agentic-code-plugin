@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = os.path.join(ROOT, "plugins", "agentic-code", "skills", "project-setup", "templates", "scripts")
+SCRIPTS = os.path.join(ROOT, "plugins", "agentic-code", "skills", "06-project-setup", "templates", "scripts")
 sys.path.insert(0, SCRIPTS)
 import notes  # noqa: E402
 

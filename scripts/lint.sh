@@ -12,7 +12,7 @@ done < <(git ls-files '*.sh')
 
 while IFS= read -r f; do
   sh -n "$f" || fail=1
-done < <(git ls-files '.githooks/*' 'plugins/agentic-code/skills/project-setup/templates/githooks/*')
+done < <(git ls-files '.githooks/*' 'plugins/agentic-code/skills/06-project-setup/templates/githooks/*')
 
 git ls-files '*.py' | python3 -c '
 import ast, sys
