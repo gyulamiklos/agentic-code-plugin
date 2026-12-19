@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "09-design", "scripts", "slop_check.py")
+SCRIPT = os.path.join(ROOT, "plugins", "agentic-code", "skills", "i-design", "scripts", "slop_check.py")
 
 
 def run(*paths):

@@ -1,4 +1,4 @@
-"""Tests for the unattended-run dispatcher template (skills/04-unattended-run/templates/run.py).
+"""Tests for the unattended-run dispatcher template (skills/d-unattended-run/templates/run.py).
 
 A fake `claude` reads the task id from the prompt and behaves as tests/<id> in its folder says:
 done, limit, fail, mentions-rate-limit, or sleep.
@@ -17,7 +17,7 @@ for _v in [v for v in os.environ if v.startswith("GIT_")]:
     del os.environ[_v]  # the pre-commit hook exports GIT_* variables; the temp repos must not see them
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATE = os.path.join(ROOT, "plugins", "agentic-code", "skills", "04-unattended-run", "templates")
+TEMPLATE = os.path.join(ROOT, "plugins", "agentic-code", "skills", "d-unattended-run", "templates")
 
 FAKE = r'''#!/usr/bin/env python3
 import json, os, re, sys, time
