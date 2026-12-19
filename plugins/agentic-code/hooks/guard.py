@@ -1,8 +1,9 @@
-"""Project guard for Claude Code (PreToolUse on Bash).
+"""Project guard for Claude Code and Antigravity (PreToolUse on Bash / run_command).
 
-Looks for `.claude/guard.json` in the command's working directory and its parents
-(a `~/.claude/guard.json` therefore acts as a guard for every project under the
-home folder). No file: no project rules apply. Each rule:
+Looks for `.agents/guard.json` or `.claude/guard.json` in the command's working
+directory and its parents (a `~/.agents/guard.json` or `~/.claude/guard.json`
+therefore acts as a guard for every project under the home folder). No file: no
+project rules apply. Each rule:
 
     {"name": "...", "match": "<regex>", "unless": "<regex, optional>",
      "action": "deny" | "ask", "reason": "..."}
@@ -12,9 +13,9 @@ for confirmation. An unreadable guard file never fails open: every command then
 asks for confirmation, with the reason.
 
 Independently of any guard file, a `git commit` or `gh pr create/edit` whose text
-carries an AI attribution line (the Claude co-author trailer or "Generated with
-Claude Code") is denied, so the message is rewritten without it. A guard file can
-switch this off with `"allow_ai_attribution": true`.
+carries an AI attribution line (a Claude/Gemini/Antigravity co-author trailer or
+"Generated with [Claude Code](...") is denied, so the message is rewritten
+without it. A guard file can switch this off with `"allow_ai_attribution": true`.
 
 Standard library only; Python 3.8+ (the python3 on macOS and Linux).
 """
@@ -24,15 +25,19 @@ import os
 import re
 import sys
 
-GUARD_FILE = os.path.join(".claude", "guard.json")
+GUARD_FILES = (
+    os.path.join(".agents", "guard.json"),
+    os.path.join(".claude", "guard.json"),
+)
 
 
 def find_guard(start):
     path = os.path.abspath(start or os.getcwd())
     while True:
-        candidate = os.path.join(path, GUARD_FILE)
-        if os.path.isfile(candidate):
-            return candidate
+        for rel in GUARD_FILES:
+            candidate = os.path.join(path, rel)
+            if os.path.isfile(candidate):
+                return candidate
         parent = os.path.dirname(path)
         if parent == path:
             return None
@@ -80,48 +85,77 @@ def decide(command, rules):
 
 COMMIT_OR_PR = re.compile(r"\bgit\b[^\n;&|]*\bcommit\b|\bgh\s+pr\s+(create|edit)\b")
 # The attribution lines themselves, not a sentence that mentions them.
-AI_ATTRIBUTION = re.compile(r"Co-Authored-By:[^\n]*noreply@anthropic\.com|Generated with \[Claude Code\]\(", re.IGNORECASE)
+AI_ATTRIBUTION = re.compile(
+    r"Co-Authored-By:[^\n]*(?:noreply@anthropic\.com|noreply@google\.com"
+    r"|\b(?:claude|gemini|antigravity)\b[^\n]*<[^>]+>)"
+    r"|Generated with (?:\[Claude Code\]\(|\[Gemini[^\]]*\]\(|Antigravity\b)",
+    re.IGNORECASE,
+)
 
 
 def attribution_decision(command):
     """The whole command, not per segment: a heredoc message spans several lines."""
     if COMMIT_OR_PR.search(command) and AI_ATTRIBUTION.search(command):
-        return "deny", ("no AI attribution: remove the Co-Authored-By Claude trailer and any "
-                        "'Generated with Claude Code' line from the message, then run it again")
+        return "deny", ("no AI attribution: remove the AI Co-Authored-By trailer and any "
+                        "'Generated with ...' line from the message, then run it again")
     return None
 
 
-def respond(action, reason):
+def parse_input(payload):
+    """Returns (platform, command) from Claude Code or Antigravity stdin JSON."""
+    tool_input = payload.get("tool_input")
+    if isinstance(tool_input, dict) and tool_input.get("command"):
+        return "claude", tool_input["command"]
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        args = tool_call.get("args") or {}
+        if isinstance(args, dict) and args.get("CommandLine"):
+            return "antigravity", args["CommandLine"]
+    return None, ""
+
+
+def respond(action, reason, platform="claude"):
+    full_reason = "agentic-code guard - " + reason
+    if platform == "antigravity":
+        print(json.dumps({
+            "decision": action,
+            "reason": full_reason,
+        }, ensure_ascii=False))
+        return
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": action,
-            "permissionDecisionReason": "agentic-code guard - " + reason,
+            "permissionDecisionReason": full_reason,
         }
     }, ensure_ascii=False))
 
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        payload = json.load(sys.stdin)
     except Exception:
         return
-    command = (data.get("tool_input") or {}).get("command") or ""
+    platform, command = parse_input(payload)
     if not command:
         return
-    guard_path = find_guard(data.get("cwd"))
-    data = {}
+    guard_path = find_guard(payload.get("cwd"))
+    config = {}
     if guard_path:
         try:
-            data = load_guard(guard_path)
+            config = load_guard(guard_path)
         except Exception as error:
-            respond("ask", "the guard file %s could not be read (%s); confirm this command by hand" % (guard_path, error))
+            respond(
+                "ask",
+                "the guard file %s could not be read (%s); confirm this command by hand" % (guard_path, error),
+                platform=platform,
+            )
             return
-    decision = decide(command, data.get("rules", []))
-    if not decision and not data.get("allow_ai_attribution"):
+    decision = decide(command, config.get("rules", []))
+    if not decision and not config.get("allow_ai_attribution"):
         decision = attribution_decision(command)
     if decision:
-        respond(*decision)
+        respond(decision[0], decision[1], platform=platform)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SETUP = os.path.join(ROOT, "plugins", "agentic-code", "skills", "06-project-setup", "templates")
+SETUP = os.path.join(ROOT, "plugins", "agentic-code", "skills", "f-project-setup", "templates")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 ENV.update(NOTES_TODAY="2026-10-28", GIT_CONFIG_NOSYSTEM="1")
 ENV.pop("NOTES_GATE", None)

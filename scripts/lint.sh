@@ -12,7 +12,7 @@ done < <(git ls-files '*.sh')
 
 while IFS= read -r f; do
   sh -n "$f" || fail=1
-done < <(git ls-files '.githooks/*' 'plugins/agentic-code/skills/06-project-setup/templates/githooks/*')
+done < <(git ls-files '.githooks/*' 'plugins/agentic-code/skills/f-project-setup/templates/githooks/*')
 
 git ls-files '*.py' | python3 -c '
 import ast, sys
@@ -40,5 +40,23 @@ if command -v claude >/dev/null 2>&1; then
 else
   echo "lint: claude CLI not found, plugin validate skipped"
 fi
+
+if command -v agy >/dev/null 2>&1; then
+  agy plugin validate plugins/agentic-code >/dev/null || { agy plugin validate plugins/agentic-code; fail=1; }
+else
+  echo "lint: agy CLI not found, Antigravity plugin validate skipped"
+fi
+
+python3 -c '
+import json, sys
+a = json.load(open("plugins/agentic-code/plugin.json", encoding="utf-8"))
+c = json.load(open("plugins/agentic-code/.claude-plugin/plugin.json", encoding="utf-8"))
+if a.get("version") != c.get("version"):
+    print("version mismatch: plugin.json=%s vs .claude-plugin/plugin.json=%s" % (a.get("version"), c.get("version")))
+    sys.exit(1)
+if a.get("name") != c.get("name"):
+    print("name mismatch: plugin.json=%s vs .claude-plugin/plugin.json=%s" % (a.get("name"), c.get("name")))
+    sys.exit(1)
+' || fail=1
 
 exit $fail

@@ -3,7 +3,7 @@
 # Uses fake format/lint/test commands in a throwaway git repo.
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-TEMPLATE="$HERE/plugins/agentic-code/skills/06-project-setup/templates/scripts/check.sh"
+TEMPLATE="$HERE/plugins/agentic-code/skills/f-project-setup/templates/scripts/check.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 pass=0; failn=0
@@ -78,7 +78,7 @@ expect "by path: checks the main checkout it lives in" 0 "OK" $rc "$out"
 # (GIT_DIR, GIT_INDEX_FILE, ...): a test that runs git in another repo would hit this one.
 # The file list is still collected in the hook environment: on "git commit -o" the temporary
 # index named by GIT_INDEX_FILE says which files are part of the commit.
-HOOKTEMPLATE="$HERE/plugins/agentic-code/skills/06-project-setup/templates/githooks/pre-commit"
+HOOKTEMPLATE="$HERE/plugins/agentic-code/skills/f-project-setup/templates/githooks/pre-commit"
 HOOKREPO="$TMP/hookrepo"
 mkdir "$HOOKREPO" && cd "$HOOKREPO" && git init -q && git config user.email t@example.com && git config user.name t
 mkdir -p scripts .git/hooks && cp "$TEMPLATE" scripts/check.sh && chmod +x scripts/check.sh
@@ -123,7 +123,7 @@ expect "a passing notes gate lets the commit through" 0 "notes ran" $rc "$out"
 # The notes-only hook (no check.sh) runs just the gate.
 NOTESREPO="$TMP/notesrepo"
 mkdir "$NOTESREPO" && cd "$NOTESREPO" && git init -q && git config user.email t@example.com && git config user.name t
-mkdir -p scripts .githooks && cp "$HERE/plugins/agentic-code/skills/06-project-setup/templates/githooks/pre-commit-notes" .githooks/pre-commit
+mkdir -p scripts .githooks && cp "$HERE/plugins/agentic-code/skills/f-project-setup/templates/githooks/pre-commit-notes" .githooks/pre-commit
 chmod +x .githooks/pre-commit && git config core.hooksPath .githooks
 cp "$TMP/hookrepo/scripts/notes.py" scripts/notes.py
 echo x > n.md && git add -A && out=$(STUB_NOTES=1 git commit -q -m x 2>&1); rc=$?
@@ -133,7 +133,7 @@ expect "notes-only hook: a passing gate lets the commit through" 0 "notes ran" $
 cd "$TMP"
 
 # The commit-msg hook strips AI attribution lines and the blank lines they leave.
-HOOK="$HERE/plugins/agentic-code/skills/06-project-setup/templates/githooks/commit-msg"
+HOOK="$HERE/plugins/agentic-code/skills/f-project-setup/templates/githooks/commit-msg"
 printf 'fix: thing\n\nWhy it changed.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n' > msg
 sh "$HOOK" msg; out=$(cat msg); rc=$?
 expect "commit-msg strips the trailer" 0 "Why it changed" $rc "$out"

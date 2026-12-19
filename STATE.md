@@ -1,11 +1,12 @@
 # Állapot
 
-Frissítve: 2026-11-08. Egy oldal maradjon: a `/agentic-code:save-work` írja át, a `/agentic-code:resume-work` olvassa először.
+Frissítve: 2026-12-19. Egy oldal maradjon: a `b-save-work` írja át, az `a-resume-work` olvassa először.
 
 ## Mi ez
-Az `agentic-code` Claude Code plugin forrása (skillek, ügynökök, guard hook, `project-setup` sablonok).
+Az `agentic-code` többplatformos (Claude Code + Antigravity) plugin forrása (skillek, ügynökök, guard hook, `f-project-setup` sablonok).
 
 ## Most
+- **0.9.0 megvalósítva (`feat/multi-agent-compatibility` ágon, commitolásra kész):** többplatformos kompatibilitás Claude Code + Antigravity + Gemini irányba. Spec: `docs/specs/2026-12-19-multi-agent-compatibility-0.9.md`. Natív `plugin.json` + `hooks.json` a plugin gyökerében, kétplatformos `guard.py` (`.agents/guard.json` + `.claude/guard.json`, Claude + Antigravity JSON séma), `a-`..`r-` skill-nevek (mind a 18 skill és 2 subagent betölt Antigravity-ben), `AGENTS.md` alapú `f-project-setup` (`@AGENTS.md` wrapper `CLAUDE.md`/`GEMINI.md`-ben), `scripts/check.sh` zöld (`OK`).
 - **0.6.1 beolvasztva** (#9): modell a feladathoz, képes bemenet a `spec`-ben és a `design`-ban, eldobható szkriptek.
 - **0.7.0 beolvasztva** (#10): `orchestrate` skill, `agents/implementer.md` (Sonnet) és `reviewer.md` (fő modell), A/B „single vs orchestrated” az `improve-workflow`-ban. Spec: `docs/specs/2026-11-08-orchestrate-0.7.md`; friss al-ügynökös átnézés megvolt (8 találat, javítva); első A/B mérés a `docs/decisions.md` legfelső bejegyzésében.
 - README átrendezve: telepítés és használat elöl, „What's new” csak az utolsó hét, rövid sorokkal (szabály a `CLAUDE.md` Kiadás részében). A repó nyilvános, `gyulamiklos/agentic-code-plugin`.

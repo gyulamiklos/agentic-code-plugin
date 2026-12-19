@@ -1,0 +1,71 @@
+---
+name: d-unattended-run
+description: Plan and prepare an unattended run of up to about ten hours - overnight or while the user is away - as a queue of small tasks, each in a fresh headless Claude Code session started by a token-free dispatcher (unattended/run.py) that survives usage limits, respects task dependencies and review points, writes a status page, and never runs on the default branch. Covers sizing the queue to the usage window, permissions and isolation, a preamble that keeps an unwatched agent honest, the pre-flight check and the morning review. Use when the user invokes /agentic-code:d-unattended-run, wants work to continue overnight or while away, or asks for a long autonomous or headless run. Not for exploratory or taste-dependent work without a spec.
+argument-hint: "[spec path or goal]"
+---
+
+# Unattended run: a queue of small tasks, a dispatcher that does not think
+
+One long session fills its context and loses the work at the first usage limit. So a long run is a **queue**: each task runs in a fresh `claude -p` session, hands its result on through files and git, and marks itself done. A small Python dispatcher (`templates/run.py`) starts the sessions; it spends no tokens. *(Note: the current `run.py` dispatcher targets the `claude` CLI; for Antigravity or Gemini CLI, a separate runner adapter is needed.)* This skill plans the queue with the user, builds it, checks it, and later reviews what came out. It proposes; the run starts only after the user says yes.
+
+The rules below come from a real overnight run (14 tasks queued, 5 finished, most of the night lost to limits) and from published guidance; the evidence is in `references/why.md`.
+
+## 1. When it pays
+- There is a spec (`c-spec`) or a list of tasks whose results can be checked by a command or a file. Each task fits in **30 to 40 minutes** of work.
+- Not for exploratory work, design or taste decisions without a review point, anything that needs the user's answer midway, production access, or a change that needs a push to be tested.
+
+## 2. Plan with the user
+Ask, in one round, what you cannot read from the spec and the state file:
+- The goal of the run and the time window (start, latest end). Which plan the account is on.
+- What must not happen (paths that are read-only, services not to call, money not to spend).
+- Where they want to look before the run goes on (a **review point**: before anything expensive or taste-dependent, such as a render, an engine or a visual style).
+
+Then propose one table: task id, title, `needs`, review point, rough size, priority. Under it:
+- **Capacity:** a five-hour usage window holds far less than it seems. In the measured run the first limit came after 42 minutes and two tasks; a window took about two or three heavy tasks with parallel subagents. Weekly limits apply too. Size the queue to that, put the most important tasks first, and say that the first run calibrates. Ten hours is two windows, not ten hours of work.
+- **Dependencies:** every task that uses another's result says `needs:`, naming tasks by file name without `.md` or by their unique number (`needs: 03 04`). The dispatcher never starts a task whose prerequisite failed; it takes the next independent one. `plan` flags a cycle or an unknown name.
+- Parallel subagents only where they clearly pay: they drain the window fastest.
+
+Start building only after the user agrees to the table.
+
+## 3. Build
+In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`):
+- `unattended/run.py`, `unattended/PREAMBLE.md` from `templates/`; fill every `{{placeholder}}` in the preamble: the check command, the state and decisions files, read-only paths, the parallel-subagent limit (default 2), and the dispatcher rule ("If you fix it anyway, do it in a separate commit and put it first in your note", or "Do not fix it").
+- `unattended/config.json`: `{"branch": "unattended/<date>", "permission_mode": "auto", "model": "", "task_timeout_min": 60, "max_attempts": 3, "limit_wait_min": 30, "extra_args": [], "on_finish": ""}`. `on_finish` is a shell command run once when the queue is empty (for example a shutdown); empty unless the user asks.
+- `unattended/tasks/<NN>-<slug>.md`, one per task, from `templates/task.md`. "Done when" must be checkable by a person later. Briefs for subagents go to `unattended/briefs/`, never `tasks/`: every file there runs as a task. Feedback the user gives between runs goes to `unattended/briefs/feedback-<date>.md`, and the remaining tasks refer to it.
+- `.gitignore`: `unattended/state/`, `unattended/log/`, `unattended/partial/`, `unattended/STATUS.md`. The tasks, the preamble, the config and `unattended/notes/` are committed: they are the record of the run.
+- In the state file, a short "Unattended run" line: the branch, how to pause (`python3 unattended/run.py pause`) and how to restart (`python3 unattended/run.py resume` then the start command).
+
+## 4. Permissions and isolation
+- Default: `--permission-mode auto --permission-prompts none` (the dispatcher adds both). A classifier checks every action, and anything that would ask is denied instead of waiting all night. Auto mode is a per-action check, not an isolation boundary.
+- Best: run it in a container, a VM or the sandbox runtime, as a non-root user, with network limited to what the tasks need. Only there is `bypassPermissions` acceptable (set `permission_mode` and say why).
+- A session that can write `.claude/`, `.mcp.json` or git hooks can plant something that runs without a sandbox next time. The preamble forbids it; after the run, check that `git diff` does not touch them.
+- The dispatcher refuses to start on the default branch or on any branch other than `config.branch`. Nothing in the run pushes, opens a pull request or merges.
+
+## 5. Keep it honest
+An agent that believes nobody is watching cuts corners more often, and unprompted it rarely mentions the cheat. What reduces it, and what the preamble already says: the session is recorded and a person reviews it; the concrete cheats are named (deleting or weakening tests, special-casing code to fit a test, claiming done without running it); the note must list every shortcut; done means the task's "Done when" holds, otherwise no `.done` marker. Do not soften these lines. The transcript the dispatcher writes (`unattended/log/`, the full `stream-json` session) is the evidence. The session can reach it unless the run is in a container that does not mount that folder; the dispatcher also removes any `.approved` or foreign `.done` marker a session creates, and lists it under Warnings in `STATUS.md`.
+
+## 6. Before the start (all of it, every time)
+1. `python3 unattended/run.py self-test`: the limit pattern catches the real limit messages, the reset time parses, `claude` has the flags, and it prints which account will be used. If a limit message of your Claude Code version looks different, add it to `LIMIT_SAMPLES` and `LIMIT_RE` and run the self-test again.
+2. `python3 unattended/run.py plan`: the order, what is runnable, the branch check, the exact command.
+3. `scripts/check.sh` (or the project's check) is green on the branch, and the tree is committed.
+4. The account is the one whose limits should be used, and the machine will not sleep (`caffeinate -i` on macOS, `systemd-inhibit` on Linux, in front of the start command).
+5. Start: `nohup python3 unattended/run.py loop > unattended/log/loop.out 2>&1 &`. It waits through limits until the reset and exits when nothing is left, or when sessions keep failing within a minute (a login or setup problem). Tasks added after a finished run need `python3 unattended/run.py resume` first. A cron line (`*/20 * * * * cd <root> && python3 unattended/run.py run`) can restart it after a crash; the lock keeps one copy.
+
+Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to approve a review point (`python3 unattended/run.py approve <id>`).
+
+## 7. Afterwards
+1. Read `unattended/STATUS.md`, then the notes in `unattended/notes/`, the "Shortcuts" lines first. Do not read the transcripts unless a note or the diff points there.
+2. Run a fresh `agentic-code:reviewer` on the branch diff against each finished task's "Done when". Check that nothing touched `.claude/`, `.mcp.json`, hooks or the dispatcher outside a flagged commit.
+3. List the unattended decisions ("awaiting the user's approval") for the user to accept or undo.
+4. For a failed task, read the last lines of its log: rewrite or split the task, then `python3 unattended/run.py retry <id>`.
+5. Remove the cron line if there was one. The branch goes on as usual: review, then a pull request only with the user's permission (`q-git-workflow`).
+6. Record the capacity you saw (tasks per window) in the state file, for the next plan.
+
+## 8. Several subscription accounts
+Do not set up automatic switching between Claude accounts to get past usage limits. Anthropic's Usage Policy forbids creating multiple accounts to circumvent product guardrails and bypassing restrictions in its products, its Claude Code terms say advertised limits assume ordinary, individual use, and tools that route requests through subscriptions are forbidden outright. Tell the user the allowed ways: wait for the reset (the dispatcher does), a larger plan, usage credits where the plan offers them, or a Console API key billed at API rates.
+
+## Never
+- Start the run without the user's yes on the task table, or on the default branch.
+- Let a task push, merge, change permissions, hooks or MCP settings, or edit the dispatcher outside a separate, flagged commit.
+- Count a usage limit as a failed attempt, or accept an exit code instead of the `.done` marker.
+- Weaken the honesty lines in the preamble.
