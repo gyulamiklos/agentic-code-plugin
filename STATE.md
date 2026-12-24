@@ -6,6 +6,7 @@ Frissítve: 2026-12-24. Egy oldal maradjon: a `b-save-work` írja át, az `a-res
 Az `agentic-code` többplatformos (Claude Code + Antigravity) plugin forrása (skillek, ügynökök, guard hook, `f-project-setup` sablonok).
 
 ## Most
+- **0.11.0:** a párhuzamos felügyelet nélküli futások közös, gépi keret-állapotból választanak előfizetést (`run.py usage`). Spec: `docs/specs/2026-12-24-unattended-shared-usage.md`. Két valódi CLI-s párhuzamos futás még nem volt.
 - **0.10.0:** a `d-unattended-run` limitnél másik szolgáltató előfizetésén folytatja (`runners`: Claude Code, majd Antigravity Claude- és Gemini-modellel). Spec: `docs/specs/2026-12-24-unattended-runner-fallback.md`. Valóban kimerült `agy`-keretet még nem láttunk, csak szimulált teszt fedi.
 - **0.9.0 beolvasztva** (#14): többplatformos kompatibilitás (Claude Code + Antigravity). Spec: `docs/specs/2026-12-19-multi-agent-compatibility-0.9.md`.
 - **0.6.1 beolvasztva** (#9): modell a feladathoz, képes bemenet a `spec`-ben és a `design`-ban, eldobható szkriptek.

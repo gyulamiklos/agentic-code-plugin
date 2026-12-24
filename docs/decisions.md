@@ -2,6 +2,11 @@
 
 Tartós döntésenként egy bejegyzés, legújabb felül. Ha egy döntés változik, a helyén javítjuk (a változás dátumával), nem duplikáljuk.
 
+## 2026-12-24 · Párhuzamos futások közös keret-állapottal, üzenőfal nélkül
+- **Döntés:** Az egyszerre futó elosztók egy projekten kívüli, rejtett mappában (`~/.local/state/agentic-code/usage/`) jelzik, melyik keretet használják és mi van limiten; mindegyik az első szabad, más által nem használt keretet választja, ha nincs ilyen, osztoznak. Feladat, futás és az utolsó futás végén az állapot alapesetre áll; a halott futást a `flock` elengedése jelzi. Ágensek közötti üzenőfal nincs.
+- **Miért:** A választás egyszerű szabály, tokent nem ér; a szabad üzengetés költséges, és a téves állítás felügyelet nélkül terjed.
+- **Érinti:** `d-unattended-run` (`run.py`, `SKILL.md`, `why.md`), README, `tests/test_unattended_run.py`. Spec: `docs/specs/2026-12-24-unattended-shared-usage.md`.
+
 ## 2026-12-24 · Limitnél másik szolgáltatón folytatódik a felügyelet nélküli futás
 - **Döntés:** A `run.py` `runners` listája sorrendben `claude` és `agy` futtatókat ismer. Limitnél csak az a futtató marad ki a saját resetjéig, ugyanaz a feladat a következőn folytatódik; a reset után az előrébb álló kapja a munkát. Az `agy` limitjét az `agy usage --json` dönti el, modellcsoportonként. Egy szolgáltatón belül több fiók továbbra sem támogatott. Lista nélkül a működés változatlan.
 - **Miért:** A futás idejének nagy részét a limitre várás vitte el; az Antigravityben a Claude- és a Gemini-keret külön fogy, így egy előfizetés két további futtató. A szolgáltató saját CLI-je a felhasználó saját fiókjával nem fiókváltás.

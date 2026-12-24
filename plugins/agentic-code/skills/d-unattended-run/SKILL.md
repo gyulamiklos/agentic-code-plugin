@@ -80,6 +80,13 @@ Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to ap
 - `agy` runs without this plugin's skills and guard hook unless they load there too: check with `agy -p=/skills` and `agy -p=/hooks` (`agy plugin list` omits a plugin linked through `plugins.json`). If the account has AI credits, check in `agy` that using them past the quota is off, unless the user wants to pay.
 - A runner that fails within a minute (signed out, missing) is set aside for `limit_wait_min` minutes and listed under Warnings; the task moves on.
 
+**Several runs at once.** Give each run its own git worktree and branch. Their dispatchers coordinate by themselves, without tokens or messages between agents: before each task a run takes the first runner in its list that is not limited and whose quota no other live run is using; if all are in use, the one with the fewest runs. A limit with a known reset time is shared, so the others do not try that quota.
+- `python3 unattended/run.py usage` shows which quota is free, limited or used by which run and task, and what this run would take next.
+- The shared state is in `~/.local/state/agentic-code/usage/` (or under `$XDG_STATE_HOME`). A task frees its quota when it ends, a run removes its entry when it stops, and the last run clears the limits. What a crashed run left is removed by the next one; `usage reset` clears it by hand.
+- With parallel runs the later runners in the list get work more often: list only those good enough for that run's tasks.
+- `on_finish` runs when its own queue is empty, even if another run is still working: no shutdown there with parallel runs.
+- The user's own interactive sessions are not seen, and neither is a run whose copied `run.py` is older than this feature, or one in a container without that folder mounted.
+
 **Several accounts at one provider: no.** Do not set up switching between Claude accounts, or between accounts of any one provider, to get past usage limits. Anthropic's Usage Policy forbids creating multiple accounts to circumvent product guardrails and bypassing restrictions in its products, its Claude Code terms say advertised limits assume ordinary, individual use, and tools that route requests through subscriptions are forbidden outright. Each runner here is the provider's own CLI, signed in by the user with their own account. Other allowed ways: wait for the reset (the dispatcher does), a larger plan, usage credits where the plan offers them, or a Console API key billed at API rates.
 
 ## Never

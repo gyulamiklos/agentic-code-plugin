@@ -34,5 +34,8 @@ A cron-started shell dispatcher ran 14 tasks, each in a fresh `claude -p --dange
 - `agy usage --json` lists the quota left and the reset time per model group (`gemini-*`, `3p-*` for Claude and GPT), weekly and five-hour, at no cost. The dispatcher trusts it over the wording of the error. A real exhausted quota has not been observed yet; the test uses a simulated one.
 - `--no-server`: otherwise the session may attach to a shared server outside the dispatcher's process group, where a timeout would not stop its commands.
 
+## Parallel runs share a file, not a message board
+Choosing a quota is a fixed rule over a few facts, so the dispatchers apply it to a shared file at no token cost; agents negotiating it would spend the quota they try to save, and nobody would notice a wrong claim spreading. Each run holds a `flock` on its entry: the system releases it however the process dies, so no heartbeat or PID check is needed.
+
 ## Several accounts
 Anthropic Usage Policy: no creating multiple accounts "to avoid detection, circumvent product guardrails", no intentionally bypassing "restrictions, or guardrails established within our products", no services "that route requests through consumer subscriptions". Claude Code legal page: "Advertised usage limits ... assume ordinary, individual usage". Allowed: wait for the reset, a larger plan, usage credits, a Console API key at API rates.
