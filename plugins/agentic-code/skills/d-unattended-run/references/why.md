@@ -34,6 +34,13 @@ A cron-started shell dispatcher ran 14 tasks, each in a fresh `claude -p --dange
 - `agy usage --json` lists the quota left and the reset time per model group (`gemini-*`, `3p-*` for Claude and GPT), weekly and five-hour, at no cost. The dispatcher trusts it over the wording of the error. A real exhausted quota has not been observed yet; the test uses a simulated one.
 - `--no-server`: otherwise the session may attach to a shared server outside the dispatcher's process group, where a timeout would not stop its commands.
 
+## A stopped run on `agy` (2026-12-24)
+The first real run with `agy` stopped at its first task, then used up three attempts in 45 seconds on a second try; in the sandbox all five tasks finished in 27 minutes. Measured afterwards with agy 1.6.4:
+- `--mode auto` refused `write_file` because the project was opened through a symlink: its files counted as outside the workspace. From the real path the same prompt wrote and committed in 4 of 4 runs. → The dispatcher resolves its paths and sets `PWD`.
+- A combined shell command that ended in a commit was refused once in `auto` mode. `acceptEdits` refused every command. A denied action ends the session with `"status": "SUCCESS"` and `denied_actions`. → Detected, warned, handed to the next runner.
+- `nohup ... &` from an agent's shell died with the shell and left `STATUS.md` at "Running"; a process in its own session survived, except from `agy`'s sandboxed shell. → `run.py start`, and `status` says whether the dispatcher is alive.
+- `agy` reads its login from the keyring over the session bus. The whole bus would let a session start programs outside the sandbox (`systemd-run --user`). → `start.sh` lets only the keyring through.
+
 ## Parallel runs share a file, not a message board
 Choosing a quota is a fixed rule over a few facts, so the dispatchers apply it to a shared file at no token cost; agents negotiating it would spend the quota they try to save, and nobody would notice a wrong claim spreading. Each run holds a `flock` on its entry: the system releases it however the process dies, so no heartbeat or PID check is needed.
 

@@ -59,4 +59,18 @@ if a.get("name") != c.get("name"):
     sys.exit(1)
 ' || fail=1
 
+# agents/ (Antigravity) and claude-agents/ differ only in tool names: an unknown name stops an agent in Antigravity
+python3 -c '
+import os, re, sys
+root = "plugins/agentic-code/"
+def text(folder, name):
+    with open(root + folder + "/" + name, encoding="utf-8") as f:
+        return re.sub(r"(?m)^(tools:\n(  - .*\n)+|subagent: .*\n|mainAgent: .*\n)", "", f.read())
+names = sorted(os.listdir(root + "agents"))
+bad = [n for n in names if names != sorted(os.listdir(root + "claude-agents")) or text("agents", n) != text("claude-agents", n)]
+if bad:
+    print("agents/ and claude-agents/ differ: " + ", ".join(bad))
+sys.exit(bool(bad))
+' || fail=1
+
 exit $fail

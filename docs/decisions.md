@@ -2,6 +2,11 @@
 
 Tartós döntésenként egy bejegyzés, legújabb felül. Ha egy döntés változik, a helyén javítjuk (a változás dátumával), nem duplikáljuk.
 
+## 2026-12-24 · Az `agy` felügyelet nélkül: valódi útvonal, megtagadás-felismerés, sandbox-sablon
+- **Döntés:** A `run.py` feloldja a szimlinkeket; az `agy` megtagadott művelete figyelmeztetés és futtatóváltás; `run.py start` külön munkamenetben indít; SIGTERM és a `status` jelzi, ha az elosztó nem fut. Új `templates/start.sh`: bubblewrap sandbox, csak ebben (vagy konténerben, VM-ben) ajánlott a `bypassPermissions`. Az ügynökök platformonként külön, szűk eszközlistát kapnak.
+- **Miért:** Az első éles futás leállt. Mérés szerint az `auto` mód nem általában tiltja az írást: a szimlinken át megnyitott projekt fájljai számítottak külsőnek. A közös, `disallowedTools`-os ügynökfájl a Claude-ban publikáló és üzenetküldő eszközöket is adott volna a `reviewer`-nek.
+- **Érinti:** `d-unattended-run`, `agents/`, `claude-agents/`, `.claude-plugin/plugin.json`, `scripts/lint.sh`, `tests/test_unattended_run.py`. Mérések: a skill `references/why.md`-je.
+
 ## 2026-12-24 · Párhuzamos futások közös keret-állapottal, üzenőfal nélkül
 - **Döntés:** Az egyszerre futó elosztók egy projekten kívüli, rejtett mappában (`~/.local/state/agentic-code/usage/`) jelzik, melyik keretet használják és mi van limiten; mindegyik az első szabad, más által nem használt keretet választja, ha nincs ilyen, osztoznak. Feladat, futás és az utolsó futás végén az állapot alapesetre áll; a halott futást a `flock` elengedése jelzi. Ágensek közötti üzenőfal nincs.
 - **Miért:** A választás egyszerű szabály, tokent nem ér; a szabad üzengetés költséges, és a téves állítás felügyelet nélkül terjed.

@@ -5,12 +5,6 @@ model: inherit
 subagent: true
 mainAgent: false
 tools:
-  - Read
-  - Edit
-  - Write
-  - Bash
-  - Glob
-  - Grep
   - read_file
   - edit_file
   - write_file

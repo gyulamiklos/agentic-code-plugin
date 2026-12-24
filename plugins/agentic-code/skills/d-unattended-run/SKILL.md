@@ -30,7 +30,7 @@ Start building only after the user agrees to the table.
 
 ## 3. Build
 In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`):
-- `unattended/run.py`, `unattended/PREAMBLE.md` from `templates/`; fill every `{{placeholder}}` in the preamble: the check command, the state and decisions files, read-only paths, the parallel-subagent limit (default 2), and the dispatcher rule ("If you fix it anyway, do it in a separate commit and put it first in your note", or "Do not fix it").
+- `unattended/run.py`, `unattended/PREAMBLE.md` from `templates/`; fill every `{{placeholder}}` in the preamble (the working folder as `pwd -P` prints it, without symlinks): the check command, the state and decisions files, read-only paths, the parallel-subagent limit (default 2), and the dispatcher rule ("If you fix it anyway, do it in a separate commit and put it first in your note", or "Do not fix it").
 - `unattended/config.json`: `{"branch": "unattended/<date>", "permission_mode": "auto", "model": "", "task_timeout_min": 60, "max_attempts": 3, "limit_wait_min": 30, "extra_args": [], "runners": [], "on_finish": ""}`. `runners` stays empty for Claude Code alone; for more, see section 8. `on_finish` is a shell command run once when the queue is empty (for example a shutdown); empty unless the user asks.
 - `unattended/tasks/<NN>-<slug>.md`, one per task, from `templates/task.md`. "Done when" must be checkable by a person later. Briefs for subagents go to `unattended/briefs/`, never `tasks/`: every file there runs as a task. Feedback the user gives between runs goes to `unattended/briefs/feedback-<date>.md`, and the remaining tasks refer to it.
 - `.gitignore`: `unattended/state/`, `unattended/log/`, `unattended/partial/`, `unattended/STATUS.md`. The tasks, the preamble, the config and `unattended/notes/` are committed: they are the record of the run.
@@ -38,7 +38,8 @@ In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`
 
 ## 4. Permissions and isolation
 - Default: `--permission-mode auto --permission-prompts none` (the dispatcher adds both). A classifier checks every action, and anything that would ask is denied instead of waiting all night. Auto mode is a per-action check, not an isolation boundary.
-- Best: run it in a container, a VM or the sandbox runtime, as a non-root user, with network limited to what the tasks need. Only there is `bypassPermissions` acceptable (set `permission_mode` and say why).
+- **An `agy` session ends at the first denied action**, usually with nothing done, and still reports success. `auto` lets it edit, run commands and commit inside the project, but the classifier may still refuse one; `acceptEdits` refuses every command. The dispatcher lists a denial under Warnings and moves the task to the next runner. For a run with `agy` that must get through the night, use the sandbox below with `"permission_mode": "bypassPermissions"` on the `agy` runners; `claude` stays on `auto`.
+- Best: run it in a sandbox, as a non-root user. On Linux with bubblewrap copy `templates/start.sh` to `unattended/start.sh`: only the project, its git folder and the CLIs' runtime folders are writable; hooks, instructions, agent settings and the dispatcher are read-only; SSH keys, the GitHub login and the desktop session are hidden. It needs `xdg-dbus-proxy` for the `agy` login. The network stays open and the disk readable: for more, use a container or a VM. Only in one of these is `bypassPermissions` acceptable.
 - A session that can write `.claude/`, `.mcp.json` or git hooks can plant something that runs without a sandbox next time. The preamble forbids it; after the run, check that `git diff` does not touch them.
 - The dispatcher refuses to start on the default branch or on any branch other than `config.branch`. Nothing in the run pushes, opens a pull request or merges.
 
@@ -46,11 +47,14 @@ In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`
 An agent that believes nobody is watching cuts corners more often, and unprompted it rarely mentions the cheat. What reduces it, and what the preamble already says: the session is recorded and a person reviews it; the concrete cheats are named (deleting or weakening tests, special-casing code to fit a test, claiming done without running it); the note must list every shortcut; done means the task's "Done when" holds, otherwise no `.done` marker. Do not soften these lines. The transcript the dispatcher writes (`unattended/log/`, the full `stream-json` session) is the evidence. The session can reach it unless the run is in a container that does not mount that folder; the dispatcher also removes any `.approved` or foreign `.done` marker a session creates, and lists it under Warnings in `STATUS.md`.
 
 ## 6. Before the start (all of it, every time)
-1. `python3 unattended/run.py self-test`: the limit pattern catches the real limit messages, the reset time parses, every runner has the flags, the model and a readable quota, and it prints which account will be used. If a limit message of your Claude Code version looks different, add it to `LIMIT_SAMPLES` and `LIMIT_RE` and run the self-test again.
+1. `python3 unattended/run.py self-test`: the limit pattern catches the real limit messages, the reset time parses, every runner has the flags, the model and a readable quota, and it prints which account will be used. With a sandbox run it inside: `bash unattended/start.sh self-test`. If a limit message of your Claude Code version looks different, add it to `LIMIT_SAMPLES` and `LIMIT_RE` and run the self-test again.
 2. `python3 unattended/run.py plan`: the order, what is runnable, the branch check, the exact command.
 3. `scripts/check.sh` (or the project's check) is green on the branch, and the tree is committed.
-4. The accounts are the ones whose limits should be used, and the machine will not sleep (`caffeinate -i` on macOS, `systemd-inhibit` on Linux, in front of the start command).
-5. Start: `nohup python3 unattended/run.py loop > unattended/log/loop.out 2>&1 &`. It waits through limits until the reset (with several runners, only when all are limited) and exits when nothing is left, or when sessions keep failing within a minute (a login or setup problem). Tasks added after a finished run need `python3 unattended/run.py resume` first. A cron line (`*/20 * * * * cd <root> && python3 unattended/run.py run`) can restart it after a crash; the lock keeps one copy.
+4. The accounts are the ones whose limits should be used.
+5. Start: `python3 unattended/run.py start`. It runs the loop in the background in a session of its own, through `start.sh` if there is one, and keeps the machine awake where `caffeinate` or `systemd-inhibit` works. Best typed by the user in their own terminal: a loop started with `nohup ... &` from a coding agent's shell dies when that shell closes, and one started from a sandboxed shell always does. If you start it, use the tool's background or daemon mode where it has one (`IsDaemon: true` in Antigravity).
+6. A minute later, in a new call, `python3 unattended/run.py status`: it says if the dispatcher is not running. Stay until the first task is done; most setup faults (permissions, login, paths) show there. Tell the user to do the same before leaving.
+
+The loop waits through limits until the reset (with several runners, only when all are limited) and exits when nothing is left, or when sessions keep failing within a minute (a login or setup problem). Tasks added after a finished run need `python3 unattended/run.py resume` first. A cron line (`*/20 * * * * cd <root> && python3 unattended/run.py run`) can restart it after a crash; the lock keeps one copy.
 
 Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to approve a review point (`python3 unattended/run.py approve <id>`).
 
@@ -77,6 +81,7 @@ Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to ap
 - Two `agy` runners whose models share a quota group add nothing: `agy usage` shows the groups.
 - A weaker model finishes some tasks worse. Agree on the list with the user, and leave a runner out if its work would have to be redone. `STATUS.md` names the runner each task last ran on: review those tasks accordingly.
 - The code and the prompts go to every provider in the list. Ask whether the project allows that.
+- For `agy` permissions see section 4: without the sandbox one denied action ends the session.
 - `agy` runs without this plugin's skills and guard hook unless they load there too: check with `agy -p=/skills` and `agy -p=/hooks` (`agy plugin list` omits a plugin linked through `plugins.json`). If the account has AI credits, check in `agy` that using them past the quota is off, unless the user wants to pay.
 - A runner that fails within a minute (signed out, missing) is set aside for `limit_wait_min` minutes and listed under Warnings; the task moves on.
 

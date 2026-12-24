@@ -2,6 +2,7 @@
   "name": "agentic-code",
   "description": "General engineering skills (resume-work/save-work, spec-first planning, unattended multi-hour runs, orchestrated multi-agent work, improve-workflow, tidy-notes, security check, privacy check, working mode, quality gate with risk-based testing, matching the codebase, git workflow, commit and PR writing), design skills for websites and apps (design, design-review), search and AI-search optimisation (seo), and a project setup skill that scaffolds a new project or restructures an existing one.",
   "version": "0.11.0",
+  "agents": ["./claude-agents/implementer.md", "./claude-agents/reviewer.md"],
   "license": "MIT",
   "author": {
     "name": "Gyula"

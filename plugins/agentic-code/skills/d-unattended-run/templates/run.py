@@ -9,6 +9,7 @@ aside: the same task goes on with the next one, and the run waits when none is l
 parallel (each in its own worktree) see each other through the folder SHARED and take different quotas.
 
 Usage (from anywhere):
+  python3 unattended/run.py start      the loop in the background, through start.sh if there is one
   python3 unattended/run.py run        one pass: run every runnable task, stop at a limit
   python3 unattended/run.py loop       repeat passes, sleeping until the reset, until nothing is left
   python3 unattended/run.py plan       show the order and what is runnable now; starts nothing
@@ -26,12 +27,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# the real path: started through a symlink, agy takes the project's own files for files outside its workspace
+HERE = os.path.dirname(os.path.realpath(__file__))
 TASKS = os.path.join(HERE, "tasks")
 STATE = os.path.join(HERE, "state")
 LOGS = os.path.join(HERE, "log")
@@ -99,7 +102,7 @@ def config():
             cfg.update(json.load(f))
     except FileNotFoundError:
         pass
-    cfg["workdir"] = os.path.normpath(os.path.join(HERE, cfg["workdir"]))
+    cfg["workdir"] = os.path.realpath(os.path.join(HERE, cfg["workdir"]))
     cfg["runners"] = runners(cfg)
     return cfg
 
@@ -235,7 +238,8 @@ def final_result(output):
                 continue
             if obj.get("event") == "result" and isinstance(obj.get("result"), dict):  # agy
                 res = obj["result"]
-                return {"is_error": res.get("status") != "SUCCESS", "result": res.get("error") or res.get("response", "")}
+                return {"is_error": res.get("status") != "SUCCESS", "result": res.get("error") or res.get("response", ""),
+                        "denied": sorted(set(str(d.get("action")) for d in res.get("denied_actions") or []))}
             if obj.get("type") == "result" or "is_error" in obj:
                 return obj
     return None
@@ -593,7 +597,7 @@ def run_task(cfg, runner, tid, text):
         prompt = "%s\n\n---\n\nTask id: %s\n\n%s" % (f.read(), tid, text)
     os.makedirs(LOGS, exist_ok=True)
     log = os.path.join(LOGS, "%s-%s.log" % (tid, now().strftime("%Y%m%d-%H%M%S")))
-    env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0")
+    env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0", PWD=cfg["workdir"])
     timed_out = False
     with open(log, "w") as out:
         p = subprocess.Popen(command(runner), cwd=cfg["workdir"], stdin=subprocess.PIPE, stdout=out,
@@ -607,9 +611,10 @@ def run_task(cfg, runner, tid, text):
                 p.wait(60)
             except subprocess.TimeoutExpired:
                 pass
-        # whatever the session started (shells, dev servers) must not keep changing the tree
-        kill_group(p.pid, signal.SIGKILL)
-        p.wait()
+        finally:
+            # whatever the session started (shells, dev servers) must not keep changing the tree
+            kill_group(p.pid, signal.SIGKILL)
+            p.wait()
     with open(log, errors="replace") as f:
         output = f.read()
     return output, p.returncode, timed_out
@@ -719,7 +724,12 @@ def one_pass(cfg):
             say("limit on %s during %s (rc %s); not used before %s" % (label(runner), tid, rc, read(resume_file(runner))))
             continue
         res = final_result(output)
-        errored = rc != 0 or res is None or res.get("is_error") is True
+        denied = ", ".join((res or {}).get("denied") or [])
+        if denied:  # agy ends the session there and still reports success; a retry would meet the same denial
+            warn("%s denied %s to %s; see permission_mode" % (label(runner), denied, tid))
+            if len(cfg["runners"]) > 1 and put_off(cfg, tid, runner, None):
+                continue
+        errored = rc != 0 or res is None or res.get("is_error") is True or bool(denied)
         fast = errored and time.time() - started < 60
         if fast and len(cfg["runners"]) > 1 and put_off(cfg, tid, runner, None):
             warn("%s set aside: %s failed on it within a minute; check its log (login, flags, setup)" % (label(runner), tid))
@@ -735,7 +745,7 @@ def one_pass(cfg):
         fast_fails = fast_fails + 1 if fast else 0
         if fast_fails >= FAST_FAILS_TO_STOP:
             write_status(cfg, "STOPPED: %d sessions in a row failed within a minute; "
-                              "check the last log (login, flags, setup)." % fast_fails)
+                              "check the last log (login, flags, permissions, setup)." % fast_fails)
             return "broken"
 
 
@@ -752,9 +762,14 @@ def locked(fn):
 
 def registered(cfg, command):
     """Runs command(cfg) visible to the other runs; nothing of it stays in the shared state afterwards."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     shared(lambda: enter(cfg))
     try:
         return command(cfg)
+    except SystemExit:
+        say("stopped by SIGTERM")
+        write_status(cfg, "STOPPED by a signal; start it again to go on.")
+        raise
     finally:
         shared(leave)
 
@@ -779,6 +794,43 @@ def cmd_usage(cfg, arg):
     print("this run starts its next task on: %s" % label(runner) if runner else
           "this run would wait until %s" % (ra.strftime("%Y-%m-%d %H:%M") if ra else "a limit resets"))
     return 0
+
+
+def running():
+    with open(path(".lock"), "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except OSError:
+            return True
+
+
+def awake():
+    """The command prefix that keeps the machine from sleeping, if there is one that works."""
+    for cmd in (["caffeinate", "-i"], ["systemd-inhibit", "--what=idle:sleep", "--why=unattended run"]):
+        if shutil.which(cmd[0]) and subprocess.run(cmd + ["true"], capture_output=True).returncode == 0:
+            return cmd
+    return []
+
+
+def cmd_start(cfg):
+    """The loop in a session of its own: started with `nohup ... &` it dies with a coding agent's shell."""
+    if running():
+        print("already running")
+        return 0
+    script, out = os.path.join(HERE, "start.sh"), os.path.join(LOGS, "loop.out")
+    loop = ["bash", script, "loop"] if os.path.exists(script) else [sys.executable, "-u", os.path.join(HERE, "run.py"), "loop"]
+    with open(out, "w") as f:
+        p = subprocess.Popen(awake() + loop, cwd=cfg["workdir"], stdin=subprocess.DEVNULL, stdout=f,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        rc = p.wait(4)
+    except subprocess.TimeoutExpired:
+        print("started; check it once more after this shell has closed: python3 unattended/run.py status")
+        return 0
+    with open(out) as f:
+        print("ended at once (exit code %d): %s" % (rc, f.read().strip()))
+    return rc
 
 
 def cmd_run(cfg):
@@ -832,6 +884,8 @@ def output_of(*cmd):
 
 def runner_problems(runner):
     agy, mode = runner["cli"] == "agy", runner["permission_mode"]
+    if mode == "bypassPermissions" and not os.environ.get("UNATTENDED_SANDBOX"):
+        print("WARNING %s: bypassPermissions outside start.sh; only in a container or a VM" % label(runner))
     flags = ["--mode", "--output-format", "--no-server", "--model"] if agy else ["--permission-mode", "--output-format"]
     if mode == "auto" and not agy:
         flags.append("--permission-prompts")
@@ -839,6 +893,8 @@ def runner_problems(runner):
         h = output_of(runner["bin"], "--help")
         problems = ["%s has no %s: update it" % (runner["cli"], f) for f in flags if f not in h]
         if agy:
+            if mode == "acceptEdits":
+                problems.append("agy denies every command in acceptEdits mode; use auto, or bypassPermissions in start.sh")
             if mode not in AGY_MODES:
                 problems.append("agy has no permission mode %r" % mode)
             if runner["model"] not in output_of(runner["bin"], "models").split():
@@ -885,6 +941,8 @@ def main(argv):
         return locked(lambda: registered(cfg, cmd_run))
     if cmd == "loop":
         return locked(lambda: registered(cfg, cmd_loop))
+    if cmd == "start":
+        return cmd_start(cfg)
     if cmd == "plan":
         return cmd_plan(cfg)
     if cmd == "self-test":
@@ -892,7 +950,7 @@ def main(argv):
     if cmd == "usage" and arg in ("", "reset"):
         return cmd_usage(cfg, arg)
     if cmd == "status":
-        write_status(cfg)
+        write_status(cfg, "" if running() else "The dispatcher is NOT running.")
         print(open(os.path.join(HERE, "STATUS.md")).read())
         return 0
     if cmd == "pause":
