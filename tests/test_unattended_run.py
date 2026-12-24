@@ -4,6 +4,7 @@ A fake `claude` reads the task id from the prompt and behaves as tests/<id> in i
 done, limit, fail, mentions-rate-limit, or sleep.
 """
 import datetime as dt
+import fcntl
 import importlib.util
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 for _v in [v for v in os.environ if v.startswith("GIT_")]:
@@ -35,6 +37,12 @@ state = os.path.join(os.getcwd(), "unattended", "state")
 if mode == "done":
     open(os.path.join(state, tid + ".done"), "w").close()
     print(json.dumps({"is_error": False, "result": "done"}))
+elif mode == "slow":
+    time.sleep(2)
+    open(os.path.join(state, tid + ".done"), "w").close()
+    print(json.dumps({"is_error": False, "result": "done"}))
+elif mode == "overloaded":
+    print("API Error: 529 overloaded_error"); sys.exit(1)
 elif mode == "limit":
     print("You've hit your 5-hour limit \u00b7 resets 3:50am (Europe/London)"); sys.exit(1)
 elif mode == "mentions-rate-limit":
@@ -75,7 +83,8 @@ tid = re.search(r"Task id: (\S+)", sys.stdin.read()).group(1)
 mode = open(os.path.join(here, "agy-" + model)).read().strip()
 def result(status, **kw):
     print(json.dumps({"event": "result", "result": dict(kw, status=status)}))
-if mode == "done":
+if mode in ("done", "slow"):
+    time.sleep(2 if mode == "slow" else 0)
     open(os.path.join(os.getcwd(), "unattended", "state", tid + ".done"), "w").close()
     result("SUCCESS", response="done")
 elif mode == "quota-error":
@@ -99,9 +108,12 @@ def load_module():
     return mod
 
 
-class Dispatcher(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
+        self.xdg = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp, "xdg")  # never the real shared state
+        self.shared = os.path.join(self.tmp, "xdg", "agentic-code", "usage")
         self.repo = os.path.join(self.tmp, "repo")
         os.makedirs(self.repo)
         g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), check=True, capture_output=True)
@@ -121,6 +133,9 @@ class Dispatcher(unittest.TestCase):
         self.config(claude_bin=fake)
 
     def tearDown(self):
+        os.environ.pop("XDG_STATE_HOME")
+        if self.xdg is not None:
+            os.environ["XDG_STATE_HOME"] = self.xdg
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def config(self, **kw):
@@ -146,6 +161,39 @@ class Dispatcher(unittest.TestCase):
     def has(self, name):
         return os.path.exists(os.path.join(self.u, "state", name))
 
+    def runners(self, claude="limit", agy_claude="done", agy_gemini="done", quota=None, **kw):
+        """Three runners in order: claude, agy with a Claude model, agy with a Gemini model."""
+        agy = os.path.join(self.fake_dir, "agy")
+        with open(agy, "w") as f:
+            f.write(FAKE_AGY)
+        os.chmod(agy, 0o755)
+        for model, mode in (("claude-x-high", agy_claude), ("gemini-x-high", agy_gemini)):
+            with open(os.path.join(self.fake_dir, "agy-" + model), "w") as f:
+                f.write(mode)
+        self.quota(quota or {})
+        self.config(runners=[{"name": "claude", "cli": "claude"},
+                             {"name": "agy-claude", "cli": "agy", "bin": agy, "model": "claude-x-high"},
+                             {"name": "agy-gemini", "cli": "agy", "bin": agy, "model": "gemini-x-high"}], **kw)
+        self.task("01-a", claude)
+
+    def quota(self, left):
+        """left: {bucket id: (remaining fraction, reset time)}; the buckets not named are full."""
+        buckets = []
+        for i in ("gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"):
+            fraction, reset = left.get(i, (1, None))
+            buckets.append(dict({"id": i, "remaining_fraction": fraction}, **({"reset_time": reset} if reset else {})))
+        with open(os.path.join(self.fake_dir, "quota.json"), "w") as f:
+            json.dump({"command": {"data": {"groups": [{"buckets": buckets}]}}}, f)
+
+    def state(self, name):
+        return slurp(os.path.join(self.u, "state", name))
+
+    def agy_calls(self):
+        p = os.path.join(self.fake_dir, "agy-argv")
+        return slurp(p).splitlines() if os.path.exists(p) else []
+
+
+class Dispatcher(Base):
     def test_done_marker_counts_and_run_finishes(self):
         self.task("01-a", "done")
         self.task("02-b", "done")
@@ -314,37 +362,6 @@ class Dispatcher(unittest.TestCase):
 
     # ---------- several runners ----------
 
-    def runners(self, claude="limit", agy_claude="done", agy_gemini="done", quota=None, **kw):
-        """Three runners in order: claude, agy with a Claude model, agy with a Gemini model."""
-        agy = os.path.join(self.fake_dir, "agy")
-        with open(agy, "w") as f:
-            f.write(FAKE_AGY)
-        os.chmod(agy, 0o755)
-        for model, mode in (("claude-x-high", agy_claude), ("gemini-x-high", agy_gemini)):
-            with open(os.path.join(self.fake_dir, "agy-" + model), "w") as f:
-                f.write(mode)
-        self.quota(quota or {})
-        self.config(runners=[{"name": "claude", "cli": "claude"},
-                             {"name": "agy-claude", "cli": "agy", "bin": agy, "model": "claude-x-high"},
-                             {"name": "agy-gemini", "cli": "agy", "bin": agy, "model": "gemini-x-high"}], **kw)
-        self.task("01-a", claude)
-
-    def quota(self, left):
-        """left: {bucket id: (remaining fraction, reset time)}; the buckets not named are full."""
-        buckets = []
-        for i in ("gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"):
-            fraction, reset = left.get(i, (1, None))
-            buckets.append(dict({"id": i, "remaining_fraction": fraction}, **({"reset_time": reset} if reset else {})))
-        with open(os.path.join(self.fake_dir, "quota.json"), "w") as f:
-            json.dump({"command": {"data": {"groups": [{"buckets": buckets}]}}}, f)
-
-    def state(self, name):
-        return slurp(os.path.join(self.u, "state", name))
-
-    def agy_calls(self):
-        p = os.path.join(self.fake_dir, "agy-argv")
-        return slurp(p).splitlines() if os.path.exists(p) else []
-
     def test_a_limit_moves_the_same_task_to_the_next_runner(self):
         self.runners()
         self.task("02-b", "done")
@@ -368,8 +385,10 @@ class Dispatcher(unittest.TestCase):
         self.runners(agy_claude="quota-error", quota={"3p-5h": (0, "2099-01-01T05:00:00Z")})
         self.assertEqual(self.run_py("run"), "finished")
         self.assertEqual(self.state("01-a.runner"), "agy-gemini")
-        self.assertTrue(self.state("resume-after.agy-claude").startswith(("2099-01-01", "2098-12-31")))
-        self.assertFalse(self.has("resume-after.agy-gemini"))
+        log = slurp(os.path.join(self.u, "log", "dispatcher.log"))
+        self.assertRegex(log, r"limit on agy-claude .* not used before (2099-01-01|2098-12-31)")
+        self.assertNotIn("limit on agy-gemini", log)
+        self.assertFalse([f for f in os.listdir(os.path.join(self.u, "state")) if f.startswith("resume-after")])
 
     def test_an_agy_session_that_ends_quietly_with_an_empty_quota_is_a_limit(self):
         self.runners(agy_claude="stops", quota={"3p-weekly": (0, "2099-01-01T05:00:00Z")})
@@ -393,7 +412,9 @@ class Dispatcher(unittest.TestCase):
         self.assertEqual(len(self.agy_calls()), calls)
         mod = load_module()
         mod.STATE = os.path.join(self.u, "state")
-        first = mod.resume_after({"runners": [{"name": "agy-claude"}, {"name": "agy-gemini"}]})
+        first = mod.resume_after({"runners": [
+            {"name": "agy-claude", "cli": "agy", "model": "claude-x-high"},
+            {"name": "agy-gemini", "cli": "agy", "model": "gemini-x-high"}]})
         self.assertEqual(first.astimezone(dt.timezone.utc).year, 2098)
         self.run_py("resume")
         self.assertFalse([f for f in os.listdir(os.path.join(self.u, "state")) if f.startswith("resume-after")])
@@ -434,6 +455,229 @@ class Dispatcher(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("config.json", r.stderr)
         self.assertFalse(self.has("01-a.done"))
+
+
+class SharedUsage(Base):
+    """Several dispatchers on one machine spread over the quotas through one shared folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.held = []
+
+    def tearDown(self):
+        for f in self.held:
+            f.close()
+        super().tearDown()
+
+    def other(self, name, pool="", task="09-x", alive=True):
+        """The entry of another run; alive while this process holds its lock."""
+        os.makedirs(os.path.join(self.shared, "runs"), exist_ok=True)
+        f = open(os.path.join(self.shared, "runs", name + ".json"), "w")
+        json.dump({"dir": "/other/" + name, "branch": "unattended/o", "task": task, "pool": pool}, f)
+        f.flush()
+        if alive:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.held.append(f)
+        else:
+            f.close()
+
+    def limits(self, **left):
+        os.makedirs(self.shared, exist_ok=True)
+        with open(os.path.join(self.shared, "limits.json"), "w") as f:
+            json.dump({k.replace("__", ":"): v for k, v in left.items()}, f)
+
+    def shared_limits(self):
+        p = os.path.join(self.shared, "limits.json")
+        return json.loads(slurp(p)) if os.path.exists(p) else {}
+
+    def entries(self):
+        d = os.path.join(self.shared, "runs")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def assert_default(self):
+        self.assertEqual((self.entries(), self.shared_limits()), ([], {}))
+
+    def start(self, unattended, cmd="run"):
+        return subprocess.Popen([sys.executable, os.path.join(unattended, "run.py"), cmd],
+                                stdout=subprocess.PIPE, text=True, cwd=self.tmp)
+
+    def until(self, condition):
+        end = time.time() + 20
+        while not condition():
+            self.assertLess(time.time(), end, "timed out")
+            time.sleep(0.02)
+
+    # choice
+
+    def test_the_first_quota_no_other_run_uses_is_taken(self):
+        for used, expected in (([], "claude"), (["claude"], "agy-claude"), (["claude", "agy:3p"], "agy-gemini"),
+                               (["agy:3p"], "claude"), (["claude", "agy:3p", "agy:gemini"], "claude"),
+                               (["claude", "claude", "agy:3p", "agy:3p", "agy:gemini"], "agy-gemini")):
+            with self.subTest(used=used):
+                for f in self.held:
+                    f.close()
+                self.held = []
+                shutil.rmtree(self.shared, ignore_errors=True)
+                shutil.rmtree(os.path.join(self.u, "state"), ignore_errors=True)
+                self.runners(claude="done")
+                for i, pool in enumerate(used):
+                    self.other("r%d" % i, pool)
+                self.assertIn("next task on: " + expected, self.run_py("usage"))
+                self.assertEqual(self.run_py("run"), "finished")
+                self.assertEqual(self.state("01-a.runner"), expected)
+
+    def test_a_waiting_run_uses_no_quota(self):
+        self.runners(claude="done")
+        self.other("waits", pool="", task="")
+        self.run_py("run")
+        self.assertEqual(self.state("01-a.runner"), "claude")
+
+    def test_two_runs_started_together_take_different_quotas(self):
+        self.runners(claude="slow", agy_claude="slow", agy_gemini="slow")
+        repo2 = os.path.join(self.tmp, "repo2")
+        shutil.copytree(self.repo, repo2)
+        u2 = os.path.join(repo2, "unattended")
+        runs = [self.start(self.u), self.start(u2)]
+        for p in runs:
+            self.assertEqual(p.communicate(timeout=60)[0].strip(), "finished")
+        used = {self.state("01-a.runner"), slurp(os.path.join(u2, "state", "01-a.runner"))}
+        self.assertEqual(used, {"claude", "agy-claude"})
+        self.assert_default()
+
+    def test_a_run_without_runners_is_seen_by_the_others(self):
+        self.task("01-a", "slow")
+        p = self.start(self.u)
+        try:
+            self.until(lambda: self.entries() and '"claude"' in slurp(os.path.join(self.shared, "runs", self.entries()[0])))
+            self.assertIn("claude: free, used by this run (01-a)", self.run_py("usage"))
+        finally:
+            p.communicate(timeout=60)
+        self.assert_default()
+
+    # limits
+
+    def test_a_limit_with_a_known_reset_is_shared(self):
+        self.runners(agy_claude="quota-error", quota={"3p-5h": (0, "2099-01-01T05:00:00Z")})
+        self.other("alive")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(sorted(self.shared_limits()), ["agy:3p", "claude"])
+
+    def test_a_limit_with_an_unknown_reset_stays_local(self):
+        self.runners(claude="overloaded")
+        self.other("alive")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "agy-claude")
+        self.assertEqual(self.shared_limits(), {})
+
+    def test_a_shared_limit_is_respected_without_starting_a_session(self):
+        self.task("01-a", "done")
+        self.other("alive")
+        self.limits(claude="2099-01-01T00:00:00+00:00")
+        self.assertEqual(self.run_py("run"), "limit")
+        self.assertFalse(os.path.exists(os.path.join(self.fake_dir, "argv")))
+        self.assertIn("wait", self.run_py("usage"))
+        self.run_py("resume")
+        self.assertEqual(self.run_py("run"), "finished")
+
+    def test_an_expired_shared_limit_does_not_count_and_is_removed(self):
+        self.task("01-a", "done")
+        self.other("alive")
+        self.limits(claude="2020-01-01T00:00:00+00:00")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.shared_limits(), {})
+
+    def test_a_claude_limit_binds_only_runners_with_the_same_model(self):
+        self.task("01-a", "done")
+        self.other("alive")
+        self.limits(**{"claude@opus": "2099-01-01T00:00:00+00:00"})
+        self.config(model="opus")
+        self.assertEqual(self.run_py("run"), "limit")
+        self.config(model="sonnet")
+        self.assertEqual(self.run_py("run"), "finished")
+
+    # back to the default state
+
+    def test_the_last_run_leaves_the_default_state(self):
+        self.runners()
+        self.assertEqual(self.run_py("run"), "finished")  # claude hit a limit on the way
+        self.assert_default()
+        self.assertFalse(self.has("resume-after.claude"))
+        self.assertTrue(self.has("01-a.done"))
+
+    def test_every_way_to_stop_removes_the_entry_but_not_the_others(self):
+        self.runners()
+        self.other("alive", "agy:gemini")
+        self.task("02-b", "done", "review: true")
+        self.assertEqual(self.run_py("run"), "stuck")
+        self.assertEqual(self.entries(), ["alive.json"])
+        self.assertEqual(list(self.shared_limits()), ["claude"])
+        self.run_py("pause")
+        self.assertEqual(self.run_py("run"), "paused")
+        self.assertEqual(self.entries(), ["alive.json"])
+        self.run_py("resume")
+        with open(os.path.join(self.u, "tasks", "03-c.md"), "wb") as f:
+            f.write(b"\xff\xfe")  # not UTF-8: the dispatcher dies with an exception
+        r = subprocess.run([sys.executable, os.path.join(self.u, "run.py"), "run"], capture_output=True, text=True)
+        self.assertIn("UnicodeDecodeError", r.stderr)
+        self.assertEqual(self.entries(), ["alive.json"])
+
+    def test_a_killed_run_is_cleaned_up_by_the_next_reader(self):
+        self.runners(claude="slow")
+        p = self.start(self.u)
+        self.until(lambda: self.entries() and "01-a" in slurp(os.path.join(self.shared, "runs", self.entries()[0])))
+        self.limits(claude="2099-01-01T00:00:00+00:00")
+        p.kill()
+        p.communicate()
+        self.assertEqual(len(self.entries()), 1)
+        self.assertIn("claude: free", self.run_py("usage"))
+        self.assert_default()
+
+    def test_a_dead_entry_does_not_hold_a_quota(self):
+        self.runners(claude="done")
+        self.other("dead", "claude", alive=False)
+        self.run_py("run")
+        self.assertEqual(self.state("01-a.runner"), "claude")
+        self.assert_default()
+
+    # surface
+
+    def test_usage_shows_who_uses_what_and_reset_keeps_live_runs(self):
+        self.runners(claude="done")
+        self.other("alive", "claude", task="03-parser")
+        self.other("dead", "agy:gemini", alive=False)
+        self.limits(agy__3p="2099-01-01T00:00:00+00:00")
+        out = self.run_py("usage")
+        self.assertIn("claude: free, used by /other/alive (03-parser)", out)
+        self.assertRegex(out, "agy:3p: limited until 20(99|98)")
+        self.assertIn("agy:gemini: free\n", out)
+        self.assertIn("next task on: agy-gemini", out)
+        self.run_py("status")
+        self.assertIn("claude free (used by /other/alive)", slurp(os.path.join(self.u, "STATUS.md")))
+        self.assertIn("still running: /other/alive", self.run_py("usage", "reset"))
+        self.assertEqual((self.entries(), self.shared_limits()), (["alive.json"], {}))
+
+    # faults
+
+    def test_an_unusable_shared_folder_only_warns(self):
+        self.runners()
+        with open(os.path.join(self.tmp, "xdg"), "w") as f:
+            f.write("a file where the folder should be")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "agy-claude")
+        self.assertFalse(self.has("01-a.attempts"))
+        self.assertEqual(slurp(os.path.join(self.u, "state", "warnings")).count("shared usage"), 1)
+
+    def test_damaged_shared_files_count_as_empty(self):
+        self.runners(claude="done")
+        self.other("alive")
+        for bad in ("{", "[]", '{"claude": 5}'):
+            with open(os.path.join(self.shared, "limits.json"), "w") as f:
+                f.write(bad)
+            self.held[0].seek(0)
+            self.held[0].truncate()
+            self.held[0].write(bad)
+            self.held[0].flush()
+            self.assertIn("next task on: claude", self.run_py("usage"))
 
 
 class Parsing(unittest.TestCase):

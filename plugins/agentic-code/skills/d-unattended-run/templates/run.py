@@ -5,7 +5,8 @@ It thinks nothing and spends no tokens. A task is done only when its session cre
 state/<id>.done; the exit code does not count. A usage limit is never counted as an attempt:
 the reset time goes to state/resume-after and no session starts before it. With "runners" in
 config.json (Claude Code and Antigravity, in order of preference) a limit only sets that runner
-aside: the same task goes on with the next one, and the run waits when none is left.
+aside: the same task goes on with the next one, and the run waits when none is left. Runs in
+parallel (each in its own worktree) see each other through the folder SHARED and take different quotas.
 
 Usage (from anywhere):
   python3 unattended/run.py run        one pass: run every runnable task, stop at a limit
@@ -13,12 +14,15 @@ Usage (from anywhere):
   python3 unattended/run.py plan       show the order and what is runnable now; starts nothing
   python3 unattended/run.py self-test  check the limit pattern, the reset parser, every runner and its flags
   python3 unattended/run.py status     rewrite and print STATUS.md
+  python3 unattended/run.py usage      show which quota is free, limited or used, and what this run takes next
+  python3 unattended/run.py usage reset  forget the shared limits and dead runs
   python3 unattended/run.py pause | resume | approve <id> | retry <id>
 
 python3 standard library only; macOS and Linux.
 """
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -31,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TASKS = os.path.join(HERE, "tasks")
 STATE = os.path.join(HERE, "state")
 LOGS = os.path.join(HERE, "log")
+SHARED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agentic-code", "usage")
 DEFAULTS = {
     "workdir": "..",
     "branch": "",
@@ -275,7 +280,7 @@ def parse_reset(text, ref=None):
 
 def agy_quota(runner):
     """[(fraction left, reset time or None)] for the runner's model group; [] if it cannot be read."""
-    group = "gemini-" if runner["model"].startswith("gemini") else "3p-"
+    group = pool(runner).split(":")[1] + "-"
     try:
         out = subprocess.run([runner["bin"], "usage", "--json"], stdin=subprocess.DEVNULL,
                              capture_output=True, text=True, timeout=60).stdout
@@ -288,16 +293,22 @@ def agy_quota(runner):
 
 
 def limit_reset(runner, output, timed_out, cfg):
-    """When the runner may be used again if this session stopped on a limit, otherwise None."""
+    """(when the runner may be used again, whether that is the real reset time), or (None, False) if
+    this session did not stop on a limit."""
     later = now() + dt.timedelta(minutes=cfg["limit_wait_min"])
     if runner["cli"] == "agy":
         empty = [reset for left, reset in agy_quota(runner) if left < 0.01]
         if empty:
-            return max([t for t in empty if t] or [later])
+            known = [t for t in empty if t]
+            return (max(known), True) if known else (later, False)
     if timed_out or not stopped_on_limit(output):
-        return None
+        return None, False
     res = final_result(output)
-    return parse_reset(str(res.get("result", "")) if res else "\n".join(output.splitlines()[-15:])) or later
+    reset = parse_reset(str(res.get("result", "")) if res else "\n".join(output.splitlines()[-15:]))
+    return (reset, True) if reset else (later, False)
+
+
+MARGIN = dt.timedelta(minutes=2)  # start a little after the reset
 
 
 def resume_file(runner):
@@ -305,22 +316,171 @@ def resume_file(runner):
 
 
 def set_aside(runner, when):
-    touch(resume_file(runner), (when + dt.timedelta(minutes=2)).isoformat())
+    touch(resume_file(runner), (when + MARGIN).isoformat())
+
+
+def local_until(runner):
+    return future(read(resume_file(runner)))
+
+
+def future(text):
+    """The ISO time in text if it is still ahead, otherwise None."""
+    try:
+        t = dt.datetime.fromisoformat(text)
+        return t if t > now() else None
+    except (TypeError, ValueError):
+        return None
 
 
 def aside_until(runner):
     """The moment before which the runner must not start, or None if it is free."""
-    try:
-        t = dt.datetime.fromisoformat(read(resume_file(runner)))
-    except ValueError:
-        return None
-    return t if t > now() else None
+    times = [local_until(runner), shared(lambda: future(limits().get(limit_key(runner))))]
+    return max([t for t in times if t], default=None)
 
 
 def resume_after(cfg):
     """None if a runner is free, otherwise the moment the first one is."""
     times = [aside_until(r) for r in cfg["runners"]]
     return None if None in times else min(times)
+
+
+# ---------- usage shared by the runs on this machine ----------
+#
+# SHARED/runs/<id>.json   one per live run; the run holds a flock on it, so the system frees it however it dies
+# SHARED/limits.json      {quota[@claude model]: reset time}; removed when no run is alive
+# Everything below except shared() itself is called through shared(), which holds SHARED/lock.
+
+POOLS = ("claude", "agy:3p", "agy:gemini")
+entry = None         # this run's open and locked file in SHARED/runs
+shared_broken = False
+
+
+def pool(runner):
+    """The quota the runner draws on."""
+    if runner["cli"] == "claude":
+        return "claude"
+    return "agy:gemini" if runner["model"].startswith("gemini") else "agy:3p"
+
+
+def limit_key(runner):
+    # a claude limit can belong to one model; an agy limit covers its whole group
+    return pool(runner) + ("@" + runner["model"] if runner["cli"] == "claude" and runner["model"] else "")
+
+
+def shared(fn, default=None):
+    """fn() under the shared lock. The shared state must never stop a run: on an error, one warning and default."""
+    global shared_broken
+    if shared_broken:
+        return default
+    try:
+        os.makedirs(SHARED, mode=0o700, exist_ok=True)
+        os.makedirs(os.path.join(SHARED, "runs"), exist_ok=True)
+        with open(os.path.join(SHARED, "lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return fn()
+    except OSError as e:
+        shared_broken = True
+        warn("shared usage not available, going on without it: %s" % e)
+        return default
+
+
+def load(file):
+    """The JSON object in file; {} if it is missing or damaged."""
+    try:
+        with open(file) as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def limits():
+    return {k: v for k, v in load(os.path.join(SHARED, "limits.json")).items() if future(v)}
+
+
+def save_limits(new):
+    file = os.path.join(SHARED, "limits.json")
+    if new:
+        with open(file + ".tmp", "w") as f:
+            json.dump(new, f)
+        os.replace(file + ".tmp", file)
+    elif os.path.exists(file):
+        os.remove(file)
+
+
+def own_file():
+    return os.path.join(SHARED, "runs", hashlib.sha256(HERE.encode()).hexdigest()[:12] + ".json")
+
+
+def other_runs():
+    """The entries of the other live runs. Removes dead ones, expired limits, and all limits if nobody is alive."""
+    found, alive = [], False
+    for name in sorted(os.listdir(os.path.join(SHARED, "runs"))):
+        file = os.path.join(SHARED, "runs", name)
+        with open(file) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.remove(file)
+                continue
+            except BlockingIOError:
+                alive = True
+        if file != own_file():
+            found.append(load(file))
+    save_limits(limits() if alive else {})
+    return found
+
+
+def write_entry(cfg, tid="", runner=None):
+    entry.seek(0)
+    entry.truncate()
+    json.dump({"dir": cfg["workdir"], "branch": cfg["branch"], "task": tid,
+               "pool": pool(runner) if runner else "", "since": now().isoformat()}, entry)
+    entry.flush()
+
+
+def enter(cfg):
+    global entry
+    other_runs()  # first, so that what a crashed run left behind is gone
+    f = open(own_file(), "w")
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    entry = f
+    write_entry(cfg)
+
+
+def leave():
+    global entry
+    if entry:
+        entry.close()
+        entry = None
+    other_runs()
+
+
+def release(cfg):
+    if entry:
+        shared(lambda: write_entry(cfg))
+
+
+def pick_runner(cfg, tid=None):
+    """The runner for the next task: not limited, and on the quota the fewest other runs use; the earlier
+    one in the list on a tie. With a task id, reserves it in the same step. None if all are limited."""
+    free = [r for r in cfg["runners"] if not local_until(r)]
+
+    def choose():
+        used = [r.get("pool") for r in other_runs()]
+        known = limits()
+        runner = min([r for r in free if limit_key(r) not in known], key=lambda r: used.count(pool(r)), default=None)
+        if tid and runner and entry:
+            write_entry(cfg, tid, runner)
+        return runner
+    return shared(choose, free[0] if free else None)
+
+
+def share_limit(runner, when):
+    save_limits(dict(limits(), **{limit_key(runner): (when + MARGIN).isoformat()}))
+
+
+def forget_limits(keys):
+    save_limits({k: v for k, v in limits().items() if k not in keys})
 
 
 # ---------- status ----------
@@ -352,8 +512,13 @@ def last_line(tid):
 def write_status(cfg, note=""):
     rows = table()
     ra = resume_after(cfg)
-    free = ["%s %s" % (label(r), "until " + t.strftime("%Y-%m-%d %H:%M") if t else "free")
-            for r in cfg["runners"] for t in [aside_until(r)]]
+    others = shared(other_runs, [])
+    free = []
+    for r in cfg["runners"]:
+        t = aside_until(r)
+        users = [str(o.get("dir")) for o in others if o.get("pool") == pool(r)]
+        free.append("%s %s%s" % (label(r), "until " + t.strftime("%Y-%m-%d %H:%M") if t else "free",
+                                 " (used by %s)" % ", ".join(users) if users else ""))
     lines = ["# Unattended run: status", "",
              "Updated %s by run.py. %s" % (now().strftime("%Y-%m-%d %H:%M"), note), "",
              "- Account: %s" % read("account", "unknown"),
@@ -464,6 +629,12 @@ MAX_LIMITS_IN_A_ROW = 6  # per runner; a task that is put off this often is fail
 FAST_FAILS_TO_STOP = 3   # sessions in a row that end within a minute unfinished: auth or setup is broken
 
 
+def clear_resume_files():
+    for n in os.listdir(STATE):
+        if n.startswith("resume-after"):
+            os.remove(path(n))
+
+
 def put_off(cfg, tid, runner, when):
     """Sets the runner aside until when (None: limit_wait_min) without counting an attempt. False if the
     task was put off too often in a row; then it is a failure."""
@@ -499,6 +670,7 @@ def one_pass(cfg):
             if all(st in ("done", "failed") or st.startswith("blocked") for _, _, st in rows):
                 if not exists("finished"):
                     touch("finished", now().isoformat())
+                    clear_resume_files()
                     say("all tasks finished")
                     write_status(cfg, "All tasks finished.")
                     if cfg["on_finish"]:
@@ -510,7 +682,7 @@ def one_pass(cfg):
             return "stuck"
         tid, _, _ = nxt
         text = next(t[2] for t in tasks() if t[0] == tid)
-        runner = next((r for r in cfg["runners"] if not aside_until(r)), None)
+        runner = pick_runner(cfg, tid)
         if not runner:
             continue
         touch(tid + ".runner", label(runner))
@@ -527,6 +699,8 @@ def one_pass(cfg):
             say("cannot start %s: %s" % (runner["bin"], e))
             write_status(cfg, "NOT RUNNING: cannot start %s (%s)." % (runner["bin"], e))
             return "broken"
+        finally:
+            release(cfg)
         for m in sorted(markers() - before - {tid + ".done"}):
             os.remove(path(m))  # only the user approves, and a session marks only its own task done
             warn("%s created %s; removed it" % (tid, m))
@@ -538,8 +712,10 @@ def one_pass(cfg):
             fast_fails = 0
             continue
         tail = "\n".join(output.splitlines()[-15:])
-        when = limit_reset(runner, output, timed_out, cfg)
+        when, known = limit_reset(runner, output, timed_out, cfg)
         if when and put_off(cfg, tid, runner, when):
+            if known:
+                shared(lambda: share_limit(runner, when))
             say("limit on %s during %s (rc %s); not used before %s" % (label(runner), tid, rc, read(resume_file(runner))))
             continue
         res = final_result(output)
@@ -572,6 +748,37 @@ def locked(fn):
         print("another run.py is running")
         return 0
     return fn()
+
+
+def registered(cfg, command):
+    """Runs command(cfg) visible to the other runs; nothing of it stays in the shared state afterwards."""
+    shared(lambda: enter(cfg))
+    try:
+        return command(cfg)
+    finally:
+        shared(leave)
+
+
+def cmd_usage(cfg, arg):
+    if arg == "reset":
+        shared(lambda: save_limits({}))
+        for o in shared(other_runs, []):
+            print("still running: %s" % o.get("dir"))
+        print("reset")
+        return 0
+    # other_runs() first: it removes this run's own entry too if that is dead
+    others, own, known = shared(lambda: (other_runs(), load(own_file()), limits()), ([], {}, {}))
+    everyone = others + ([dict(own, dir="this run")] if own else [])
+    for p in POOLS:
+        limited = ["limited until %s%s" % (future(v).strftime("%Y-%m-%d %H:%M"), " for " + k.split("@")[1] if "@" in k else "")
+                   for k, v in sorted(known.items()) if k.split("@")[0] == p]
+        users = ["used by %s (%s)" % (o.get("dir"), o.get("task")) for o in everyone if o.get("pool") == p]
+        print("%s: %s" % (p, ", ".join((limited or ["free"]) + users)))
+    runner = pick_runner(cfg)
+    ra = resume_after(cfg)
+    print("this run starts its next task on: %s" % label(runner) if runner else
+          "this run would wait until %s" % (ra.strftime("%Y-%m-%d %H:%M") if ra else "a limit resets"))
+    return 0
 
 
 def cmd_run(cfg):
@@ -675,13 +882,15 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else "run"
     arg = argv[2] if len(argv) > 2 else ""
     if cmd == "run":
-        return locked(lambda: cmd_run(cfg))
+        return locked(lambda: registered(cfg, cmd_run))
     if cmd == "loop":
-        return locked(lambda: cmd_loop(cfg))
+        return locked(lambda: registered(cfg, cmd_loop))
     if cmd == "plan":
         return cmd_plan(cfg)
     if cmd == "self-test":
         return cmd_self_test(cfg)
+    if cmd == "usage" and arg in ("", "reset"):
+        return cmd_usage(cfg, arg)
     if cmd == "status":
         write_status(cfg)
         print(open(os.path.join(HERE, "STATUS.md")).read())
@@ -690,9 +899,11 @@ def main(argv):
         touch("pause")
         return 0
     if cmd == "resume":
-        for n in os.listdir(STATE):
-            if n in ("pause", "finished") or n.startswith("resume-after"):
+        clear_resume_files()
+        for n in ("pause", "finished"):
+            if exists(n):
                 os.remove(path(n))
+        shared(lambda: forget_limits([limit_key(r) for r in cfg["runners"]]))
         return 0
     if cmd in ("approve", "retry") and arg:
         if cmd == "approve":
