@@ -78,7 +78,7 @@ if "-p" in args:
     sys.exit(2)
 model = args[args.index("--model") + 1]
 with open(os.path.join(here, "agy-argv"), "a") as f:
-    f.write(" ".join(args) + "\n")
+    f.write(" ".join(args) + " PWD=" + os.environ["PWD"] + "\n")
 tid = re.search(r"Task id: (\S+)", sys.stdin.read()).group(1)
 mode = open(os.path.join(here, "agy-" + model)).read().strip()
 def result(status, **kw):
@@ -89,6 +89,8 @@ if mode in ("done", "slow"):
     result("SUCCESS", response="done")
 elif mode == "quota-error":
     result("ERROR", response="", error="You have exhausted your quota on this model."); sys.exit(1)
+elif mode == "denied":
+    result("SUCCESS", response="", denied_actions=[{"action": "write_file", "display_name": "Edit"}])
 elif mode == "stops":
     result("SUCCESS", response="stopped half way")
 else:
@@ -402,6 +404,61 @@ class Dispatcher(Base):
         self.assertTrue(self.has("01-a.failed"))
         self.assertFalse(self.has("resume-after.agy-claude"))
 
+    def test_a_denied_action_warns_and_moves_the_task_to_the_next_runner(self):
+        self.runners(agy_claude="denied")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "agy-gemini")
+        self.assertFalse(self.has("01-a.attempts"))
+        self.assertIn("agy-claude denied write_file to 01-a", slurp(os.path.join(self.u, "STATUS.md")))
+
+    def test_denied_actions_on_the_only_runner_stop_the_run(self):
+        self.runners(agy_claude="denied")
+        self.config(runners=self._cfg["runners"][1:2])
+        self.task("02-b", "done")
+        self.assertEqual(self.run_py("run"), "broken")
+        self.assertFalse(self.has("02-b.attempts"))
+
+    def test_a_run_started_through_a_symlink_uses_the_real_path(self):
+        self.runners()
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.repo, link)
+        subprocess.run([sys.executable, os.path.join(link, "unattended", "run.py"), "run"], cwd=link,
+                       env=dict(os.environ, PWD=link), capture_output=True)
+        self.assertIn("PWD=" + os.path.realpath(self.repo), self.agy_calls()[0])
+
+    def test_self_test_refuses_accept_edits_for_agy(self):
+        self.runners(claude="done", permission_mode="acceptEdits")
+        self.assertIn("agy denies every command", self.run_py("self-test"))
+
+    def test_sigterm_ends_the_session_and_says_so_in_the_status(self):
+        self.task("01-a", "slow")
+        p = subprocess.Popen([sys.executable, os.path.join(self.u, "run.py"), "loop"], cwd=self.tmp)
+        end = time.time() + 20
+        while not os.path.exists(os.path.join(self.fake_dir, "argv")) and time.time() < end:
+            time.sleep(0.02)
+        p.terminate()
+        self.assertEqual(p.wait(20), 143)
+        self.assertIn("STOPPED by a signal", slurp(os.path.join(self.u, "STATUS.md")))
+        time.sleep(2.2)
+        self.assertFalse(self.has("01-a.done"))  # the session was ended too
+
+    def test_start_runs_the_loop_in_its_own_session(self):
+        self.task("01-a", "slow")
+        self.task("02-b", "slow")
+        self.task("03-c", "slow")
+        self.assertIn("started", self.run_py("start"))
+        self.assertEqual(self.run_py("start"), "already running")
+        self.assertNotIn("NOT running", self.run_py("status"))
+        end = time.time() + 20
+        while "NOT running" not in self.run_py("status") and time.time() < end:
+            time.sleep(0.1)
+        self.assertTrue(self.has("finished"))
+
+    def test_start_reports_a_loop_that_ends_at_once(self):
+        self.config(branch="unattended/other")
+        self.task("01-a", "done")
+        self.assertIn("ended at once (exit code 1): blocked-branch", self.run_py("start"))
+
     def test_waits_for_the_earliest_reset_when_every_runner_is_limited(self):
         self.runners(agy_claude="quota-error", agy_gemini="quota-error",
                      quota={"3p-5h": (0, "2099-01-01T05:00:00Z"), "gemini-5h": (0, "2098-01-01T05:00:00Z")})
@@ -678,6 +735,61 @@ class SharedUsage(Base):
             self.held[0].write(bad)
             self.held[0].flush()
             self.assertIn("next task on: claude", self.run_py("usage"))
+
+
+def sandbox_works():
+    return shutil.which("bwrap") and subprocess.run(["bwrap", "--ro-bind", "/", "/", "true"], capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(sandbox_works(), "no bubblewrap here")
+class Sandbox(Base):
+    PROBE = """import os, subprocess, sys
+root, home, common = sys.argv[1:4]
+def can(p):
+    try:
+        open(p, "a").close()
+        return True
+    except OSError:
+        return False
+for n in ("new.txt", "AGENTS.md", ".claude/settings.json", "unattended/run.py", "unattended/state/x", "unattended/start.sh"):
+    print(n, can(os.path.join(root, n)))
+print("hooks", can(common + "/hooks/pre-commit"))
+print("home", can(home + "/x"), "settings", can(home + "/.claude/settings.json"), "session", can(home + "/.claude/session"))
+print("ssh", os.path.exists(home + "/.ssh/id"))
+c = ["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]
+print("commit", subprocess.run(c).returncode == 0)
+"""
+
+    def test_only_the_project_is_writable_also_in_a_worktree(self):
+        # not under /tmp, which the sandbox replaces
+        base = tempfile.mkdtemp(dir=os.path.expanduser("~/.cache") if os.path.isdir(os.path.expanduser("~/.cache")) else "/var/tmp")
+        self.addCleanup(shutil.rmtree, base, True)
+        home, tree = os.path.join(base, "home"), os.path.join(base, "tree")
+        main = os.path.join(base, "main")
+        shutil.copytree(self.repo, main)
+        subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "unattended/w", tree], check=True)
+        for root in (main, tree):
+            os.makedirs(os.path.join(root, ".claude"))
+            os.makedirs(os.path.join(root, "unattended", "state"), exist_ok=True)
+            for n, text in (("AGENTS.md", ""), (".claude/settings.json", "{}"), ("unattended/run.py", self.PROBE)):
+                with open(os.path.join(root, n), "w") as f:
+                    f.write(text)
+            shutil.copy(os.path.join(TEMPLATE, "start.sh"), os.path.join(root, "unattended"))
+        os.makedirs(os.path.join(home, ".claude"))
+        os.makedirs(os.path.join(home, ".ssh"))
+        for n in (".claude/settings.json", ".ssh/id"):
+            open(os.path.join(home, n), "w").close()
+        env = dict(os.environ, HOME=home)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        env["XDG_STATE_HOME"] = os.path.join(home, "state")
+        for root in (main, tree):
+            with self.subTest(root=root):
+                r = subprocess.run(["bash", os.path.join(root, "unattended", "start.sh"), root, home, os.path.join(main, ".git")],
+                                   env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.stdout.splitlines(), [
+                    "new.txt True", "AGENTS.md False", ".claude/settings.json False", "unattended/run.py False",
+                    "unattended/state/x True", "unattended/start.sh False", "hooks False",
+                    "home False settings False session True", "ssh False", "commit True"], r.stderr)
 
 
 class Parsing(unittest.TestCase):
