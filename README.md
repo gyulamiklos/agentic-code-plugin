@@ -13,7 +13,7 @@ In Claude Code:
 /plugin install agentic-code@agentic-code-plugin
 ```
 
-You can also add it from a local clone: `/plugin marketplace add /path/to/agentic-code-plugin`.
+You can also add it from a local clone: `/plugin marketplace add /path/to/agentic-code-plugin`. Claude Code then loads the plugin in place, so an edit or a `git pull` takes effect at the next session or `/reload-plugins`, without an update.
 
 To stop Claude Code from asking for attribution at all, add this once to `~/.claude/settings.json`:
 
@@ -55,7 +55,7 @@ Or link the local checkout directly in `~/.gemini/config/plugins.json` (or works
 | `a-resume-work` | `/agentic-code:a-resume-work [topic]` | Picks up work from the one-page `STATE.md`, checks it against git and open PRs; with team notes it starts from the digest of what changed and what waits for you |
 | `b-save-work` | `/agentic-code:b-save-work [summary]` | Writes the session's outcome into `STATE.md`, the decision and bug logs (decisions only when they guide future work), archives closed items, and keeps the README's "What's new" short; with shared notes it creates, checks and saves note files through `scripts/notes.py` |
 | `c-spec` | automatically for non-trivial changes, or `/agentic-code:c-spec <feature>` | Explore read-only, interview you about the hard parts, write a self-contained spec with tasks and an end-to-end check, implement it in a fresh session, review against it |
-| `d-unattended-run` | `/agentic-code:d-unattended-run [spec or goal]` | Plans a run of up to about ten hours while you are away: a queue of 30–40 minute tasks, each in a fresh headless session, started by a token-free dispatcher that waits out usage limits, respects dependencies and review points, writes a status page and never runs on the default branch; plus a preamble that keeps an unwatched agent honest and a morning review |
+| `d-unattended-run` | `/agentic-code:d-unattended-run [spec or goal]` | Plans a run of up to about ten hours while you are away: a queue of 30–40 minute tasks, each in a fresh headless session, started by a token-free dispatcher that waits out usage limits or goes on with another provider's subscription (Claude Code, then Antigravity), respects dependencies and review points, writes a status page and never runs on the default branch; plus a preamble that keeps an unwatched agent honest and a morning review |
 | `e-orchestrate` | proposed by `c-spec` for large or multi-repo work, or `/agentic-code:e-orchestrate <spec>` | Splits a spec into a few independent chunks (or one per repo), fixes the interfaces first, lets one `implementer` subagent on Sonnet build each chunk in its own git worktree, then reviews, merges and checks; starts only after you agree |
 | `f-project-setup` | `/agentic-code:f-project-setup [new\|existing\|join]` | Interviews you and scaffolds a new project, audits an existing one and proposes and applies a restructure, or brings a new teammate into a project that has shared notes |
 | `g-improve-workflow` | `/agentic-code:g-improve-workflow [topic]` | A short retro: where time and tokens went, what reliable sources recommend, a few measured changes for you to pick, and a way to measure a change by replaying the same task on two sandbox clones |
@@ -92,6 +92,7 @@ Plus a **project guard** hook (works in both Claude Code and Antigravity): if a 
 
 ## What's new
 
+- **0.10.0 (2026-12-24):** `d-unattended-run` goes on with another provider's subscription at a usage limit: Claude Code first, then Antigravity with its separate Claude and Gemini quotas.
 - **0.9.0 (2026-12-19):** native Antigravity + multi-agent compatibility — root `plugin.json` and `hooks.json`, dual-platform `guard.py` (Claude Code + Antigravity, `.agents/guard.json` + `.claude/guard.json`), dual-compatible subagents, alphabetical skill prefixes (`a-resume-work` … `r-commit-writing`) so all 18 skills load in Antigravity, and `AGENTS.md`-first project setup with `@AGENTS.md` wrappers for `CLAUDE.md` / `GEMINI.md`.
 - **0.8.0 (2026-12-18):** ordered skill names (`a-resume-work`, `b-save-work`, `c-spec` …); new `d-unattended-run`: plans and prepares an unattended run of up to ten hours.
 

@@ -1,12 +1,12 @@
 ---
 name: d-unattended-run
-description: Plan and prepare an unattended run of up to about ten hours - overnight or while the user is away - as a queue of small tasks, each in a fresh headless Claude Code session started by a token-free dispatcher (unattended/run.py) that survives usage limits, respects task dependencies and review points, writes a status page, and never runs on the default branch. Covers sizing the queue to the usage window, permissions and isolation, a preamble that keeps an unwatched agent honest, the pre-flight check and the morning review. Use when the user invokes /agentic-code:d-unattended-run, wants work to continue overnight or while away, or asks for a long autonomous or headless run. Not for exploratory or taste-dependent work without a spec.
+description: Plan and prepare an unattended run of up to about ten hours - overnight or while the user is away - as a queue of small tasks, each in a fresh headless Claude Code or Antigravity session started by a token-free dispatcher (unattended/run.py) that survives usage limits, can go on with another subscription when one runs out, respects task dependencies and review points, writes a status page, and never runs on the default branch. Covers sizing the queue to the usage window, permissions and isolation, a preamble that keeps an unwatched agent honest, the pre-flight check and the morning review. Use when the user invokes /agentic-code:d-unattended-run, wants work to continue overnight or while away, or asks for a long autonomous or headless run. Not for exploratory or taste-dependent work without a spec.
 argument-hint: "[spec path or goal]"
 ---
 
 # Unattended run: a queue of small tasks, a dispatcher that does not think
 
-One long session fills its context and loses the work at the first usage limit. So a long run is a **queue**: each task runs in a fresh `claude -p` session, hands its result on through files and git, and marks itself done. A small Python dispatcher (`templates/run.py`) starts the sessions; it spends no tokens. *(Note: the current `run.py` dispatcher targets the `claude` CLI; for Antigravity or Gemini CLI, a separate runner adapter is needed.)* This skill plans the queue with the user, builds it, checks it, and later reviews what came out. It proposes; the run starts only after the user says yes.
+One long session fills its context and loses the work at the first usage limit. So a long run is a **queue**: each task runs in a fresh headless session (`claude -p`, or `agy` as a second runner), hands its result on through files and git, and marks itself done. A small Python dispatcher (`templates/run.py`) starts the sessions; it spends no tokens. This skill plans the queue with the user, builds it, checks it, and later reviews what came out. It proposes; the run starts only after the user says yes.
 
 The rules below come from a real overnight run (14 tasks queued, 5 finished, most of the night lost to limits) and from published guidance; the evidence is in `references/why.md`.
 
@@ -17,6 +17,7 @@ The rules below come from a real overnight run (14 tasks queued, 5 finished, mos
 ## 2. Plan with the user
 Ask, in one round, what you cannot read from the spec and the state file:
 - The goal of the run and the time window (start, latest end). Which plan the account is on.
+- Whether the run may go on with **another provider's subscription** when the first one hits its limit (section 8): which ones, in what order, with which models.
 - What must not happen (paths that are read-only, services not to call, money not to spend).
 - Where they want to look before the run goes on (a **review point**: before anything expensive or taste-dependent, such as a render, an engine or a visual style).
 
@@ -30,7 +31,7 @@ Start building only after the user agrees to the table.
 ## 3. Build
 In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`):
 - `unattended/run.py`, `unattended/PREAMBLE.md` from `templates/`; fill every `{{placeholder}}` in the preamble: the check command, the state and decisions files, read-only paths, the parallel-subagent limit (default 2), and the dispatcher rule ("If you fix it anyway, do it in a separate commit and put it first in your note", or "Do not fix it").
-- `unattended/config.json`: `{"branch": "unattended/<date>", "permission_mode": "auto", "model": "", "task_timeout_min": 60, "max_attempts": 3, "limit_wait_min": 30, "extra_args": [], "on_finish": ""}`. `on_finish` is a shell command run once when the queue is empty (for example a shutdown); empty unless the user asks.
+- `unattended/config.json`: `{"branch": "unattended/<date>", "permission_mode": "auto", "model": "", "task_timeout_min": 60, "max_attempts": 3, "limit_wait_min": 30, "extra_args": [], "runners": [], "on_finish": ""}`. `runners` stays empty for Claude Code alone; for more, see section 8. `on_finish` is a shell command run once when the queue is empty (for example a shutdown); empty unless the user asks.
 - `unattended/tasks/<NN>-<slug>.md`, one per task, from `templates/task.md`. "Done when" must be checkable by a person later. Briefs for subagents go to `unattended/briefs/`, never `tasks/`: every file there runs as a task. Feedback the user gives between runs goes to `unattended/briefs/feedback-<date>.md`, and the remaining tasks refer to it.
 - `.gitignore`: `unattended/state/`, `unattended/log/`, `unattended/partial/`, `unattended/STATUS.md`. The tasks, the preamble, the config and `unattended/notes/` are committed: they are the record of the run.
 - In the state file, a short "Unattended run" line: the branch, how to pause (`python3 unattended/run.py pause`) and how to restart (`python3 unattended/run.py resume` then the start command).
@@ -45,24 +46,41 @@ In the project root, on a new branch `unattended/<YYYY-MM-DD>` (`q-git-workflow`
 An agent that believes nobody is watching cuts corners more often, and unprompted it rarely mentions the cheat. What reduces it, and what the preamble already says: the session is recorded and a person reviews it; the concrete cheats are named (deleting or weakening tests, special-casing code to fit a test, claiming done without running it); the note must list every shortcut; done means the task's "Done when" holds, otherwise no `.done` marker. Do not soften these lines. The transcript the dispatcher writes (`unattended/log/`, the full `stream-json` session) is the evidence. The session can reach it unless the run is in a container that does not mount that folder; the dispatcher also removes any `.approved` or foreign `.done` marker a session creates, and lists it under Warnings in `STATUS.md`.
 
 ## 6. Before the start (all of it, every time)
-1. `python3 unattended/run.py self-test`: the limit pattern catches the real limit messages, the reset time parses, `claude` has the flags, and it prints which account will be used. If a limit message of your Claude Code version looks different, add it to `LIMIT_SAMPLES` and `LIMIT_RE` and run the self-test again.
+1. `python3 unattended/run.py self-test`: the limit pattern catches the real limit messages, the reset time parses, every runner has the flags, the model and a readable quota, and it prints which account will be used. If a limit message of your Claude Code version looks different, add it to `LIMIT_SAMPLES` and `LIMIT_RE` and run the self-test again.
 2. `python3 unattended/run.py plan`: the order, what is runnable, the branch check, the exact command.
 3. `scripts/check.sh` (or the project's check) is green on the branch, and the tree is committed.
-4. The account is the one whose limits should be used, and the machine will not sleep (`caffeinate -i` on macOS, `systemd-inhibit` on Linux, in front of the start command).
-5. Start: `nohup python3 unattended/run.py loop > unattended/log/loop.out 2>&1 &`. It waits through limits until the reset and exits when nothing is left, or when sessions keep failing within a minute (a login or setup problem). Tasks added after a finished run need `python3 unattended/run.py resume` first. A cron line (`*/20 * * * * cd <root> && python3 unattended/run.py run`) can restart it after a crash; the lock keeps one copy.
+4. The accounts are the ones whose limits should be used, and the machine will not sleep (`caffeinate -i` on macOS, `systemd-inhibit` on Linux, in front of the start command).
+5. Start: `nohup python3 unattended/run.py loop > unattended/log/loop.out 2>&1 &`. It waits through limits until the reset (with several runners, only when all are limited) and exits when nothing is left, or when sessions keep failing within a minute (a login or setup problem). Tasks added after a finished run need `python3 unattended/run.py resume` first. A cron line (`*/20 * * * * cd <root> && python3 unattended/run.py run`) can restart it after a crash; the lock keeps one copy.
 
 Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to approve a review point (`python3 unattended/run.py approve <id>`).
 
 ## 7. Afterwards
 1. Read `unattended/STATUS.md`, then the notes in `unattended/notes/`, the "Shortcuts" lines first. Do not read the transcripts unless a note or the diff points there.
-2. Run a fresh `agentic-code:reviewer` on the branch diff against each finished task's "Done when". Check that nothing touched `.claude/`, `.mcp.json`, hooks or the dispatcher outside a flagged commit.
+2. Run a fresh `agentic-code:reviewer` on the branch diff against each finished task's "Done when". Check that nothing touched `.claude/`, `.agents/`, `.mcp.json`, hooks or the dispatcher outside a flagged commit.
 3. List the unattended decisions ("awaiting the user's approval") for the user to accept or undo.
 4. For a failed task, read the last lines of its log: rewrite or split the task, then `python3 unattended/run.py retry <id>`.
 5. Remove the cron line if there was one. The branch goes on as usual: review, then a pull request only with the user's permission (`q-git-workflow`).
 6. Record the capacity you saw (tasks per window) in the state file, for the next plan.
 
-## 8. Several subscription accounts
-Do not set up automatic switching between Claude accounts to get past usage limits. Anthropic's Usage Policy forbids creating multiple accounts to circumvent product guardrails and bypassing restrictions in its products, its Claude Code terms say advertised limits assume ordinary, individual use, and tools that route requests through subscriptions are forbidden outright. Tell the user the allowed ways: wait for the reset (the dispatcher does), a larger plan, usage credits where the plan offers them, or a Console API key billed at API rates.
+## 8. Several subscriptions
+**Different providers: supported.** With `runners` in `config.json`, a limit sets only that runner aside until its own reset; the same task goes on at once with the next one, and the run waits only when all are limited. Every task starts on the first free runner in the list, so the preferred one is used again after its reset. Example for Claude Code plus the Antigravity CLI, where Claude and Gemini models have separate quotas:
+
+```json
+"runners": [
+  {"name": "claude", "cli": "claude", "model": ""},
+  {"name": "agy-claude", "cli": "agy", "model": "<a claude-* id from `agy models`>"},
+  {"name": "agy-gemini", "cli": "agy", "model": "<a gemini-* id from `agy models`>"}
+]
+```
+
+- `cli` is `claude` or `agy`; `bin`, `permission_mode` and `extra_args` are optional per runner. A `claude` runner takes the top-level `model` and `extra_args` when it has none.
+- Two `agy` runners whose models share a quota group add nothing: `agy usage` shows the groups.
+- A weaker model finishes some tasks worse. Agree on the list with the user, and leave a runner out if its work would have to be redone. `STATUS.md` names the runner each task last ran on: review those tasks accordingly.
+- The code and the prompts go to every provider in the list. Ask whether the project allows that.
+- `agy` runs without this plugin's skills and guard hook unless they load there too: check with `agy -p=/skills` and `agy -p=/hooks` (`agy plugin list` omits a plugin linked through `plugins.json`). If the account has AI credits, check in `agy` that using them past the quota is off, unless the user wants to pay.
+- A runner that fails within a minute (signed out, missing) is set aside for `limit_wait_min` minutes and listed under Warnings; the task moves on.
+
+**Several accounts at one provider: no.** Do not set up switching between Claude accounts, or between accounts of any one provider, to get past usage limits. Anthropic's Usage Policy forbids creating multiple accounts to circumvent product guardrails and bypassing restrictions in its products, its Claude Code terms say advertised limits assume ordinary, individual use, and tools that route requests through subscriptions are forbidden outright. Each runner here is the provider's own CLI, signed in by the user with their own account. Other allowed ways: wait for the reset (the dispatcher does), a larger plan, usage credits where the plan offers them, or a Console API key billed at API rates.
 
 ## Never
 - Start the run without the user's yes on the task table, or on the default branch.

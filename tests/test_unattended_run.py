@@ -55,6 +55,37 @@ else:
     print(json.dumps({"is_error": False, "result": "stopped half way"}))
 '''
 
+# Speaks agy 1.6 as observed: the prompt on stdin without -p, a nested result event, quota per model group.
+FAKE_AGY = r'''#!/usr/bin/env python3
+import json, os, re, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+if args[:1] == ["usage"]:
+    print(open(os.path.join(here, "quota.json")).read()); sys.exit(0)
+if args[:1] == ["models"]:
+    print("gemini-x-high\tGemini X (High)\nclaude-x-high\tClaude X (High)"); sys.exit(0)
+if "--help" in args:
+    print("--mode --output-format --no-server --model"); sys.exit(0)
+if "-p" in args:
+    sys.exit(2)
+model = args[args.index("--model") + 1]
+with open(os.path.join(here, "agy-argv"), "a") as f:
+    f.write(" ".join(args) + "\n")
+tid = re.search(r"Task id: (\S+)", sys.stdin.read()).group(1)
+mode = open(os.path.join(here, "agy-" + model)).read().strip()
+def result(status, **kw):
+    print(json.dumps({"event": "result", "result": dict(kw, status=status)}))
+if mode == "done":
+    open(os.path.join(os.getcwd(), "unattended", "state", tid + ".done"), "w").close()
+    result("SUCCESS", response="done")
+elif mode == "quota-error":
+    result("ERROR", response="", error="You have exhausted your quota on this model."); sys.exit(1)
+elif mode == "stops":
+    result("SUCCESS", response="stopped half way")
+else:
+    result("ERROR", response="", error="not signed in"); sys.exit(1)
+'''
+
 
 def slurp(p):
     with open(p) as f:
@@ -280,6 +311,129 @@ class Dispatcher(unittest.TestCase):
 
     def test_self_test_passes_with_the_fake(self):
         self.assertTrue(self.run_py("self-test").endswith("OK"))
+
+    # ---------- several runners ----------
+
+    def runners(self, claude="limit", agy_claude="done", agy_gemini="done", quota=None, **kw):
+        """Three runners in order: claude, agy with a Claude model, agy with a Gemini model."""
+        agy = os.path.join(self.fake_dir, "agy")
+        with open(agy, "w") as f:
+            f.write(FAKE_AGY)
+        os.chmod(agy, 0o755)
+        for model, mode in (("claude-x-high", agy_claude), ("gemini-x-high", agy_gemini)):
+            with open(os.path.join(self.fake_dir, "agy-" + model), "w") as f:
+                f.write(mode)
+        self.quota(quota or {})
+        self.config(runners=[{"name": "claude", "cli": "claude"},
+                             {"name": "agy-claude", "cli": "agy", "bin": agy, "model": "claude-x-high"},
+                             {"name": "agy-gemini", "cli": "agy", "bin": agy, "model": "gemini-x-high"}], **kw)
+        self.task("01-a", claude)
+
+    def quota(self, left):
+        """left: {bucket id: (remaining fraction, reset time)}; the buckets not named are full."""
+        buckets = []
+        for i in ("gemini-weekly", "gemini-5h", "3p-weekly", "3p-5h"):
+            fraction, reset = left.get(i, (1, None))
+            buckets.append(dict({"id": i, "remaining_fraction": fraction}, **({"reset_time": reset} if reset else {})))
+        with open(os.path.join(self.fake_dir, "quota.json"), "w") as f:
+            json.dump({"command": {"data": {"groups": [{"buckets": buckets}]}}}, f)
+
+    def state(self, name):
+        return slurp(os.path.join(self.u, "state", name))
+
+    def agy_calls(self):
+        p = os.path.join(self.fake_dir, "agy-argv")
+        return slurp(p).splitlines() if os.path.exists(p) else []
+
+    def test_a_limit_moves_the_same_task_to_the_next_runner(self):
+        self.runners()
+        self.task("02-b", "done")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertTrue(self.has("01-a.done") and self.has("02-b.done"))
+        self.assertFalse(self.has("01-a.attempts"))
+        self.assertEqual(self.state("01-a.runner"), "agy-claude")
+        self.assertEqual(self.state("02-b.runner"), "agy-claude")  # claude is still limited
+        self.assertEqual(slurp(os.path.join(self.fake_dir, "argv")).count("\n"), 1)
+        self.assertIn("--no-server --output-format stream-json --mode auto --model claude-x-high", self.agy_calls()[0])
+
+    def test_the_first_runner_is_used_again_after_its_reset(self):
+        self.runners(claude="done")
+        self.run_py("status")  # creates state/
+        with open(os.path.join(self.u, "state", "resume-after.claude"), "w") as f:
+            f.write("2020-01-01T00:00:00+00:00")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "claude")
+
+    def test_agy_model_groups_run_out_separately(self):
+        self.runners(agy_claude="quota-error", quota={"3p-5h": (0, "2099-01-01T05:00:00Z")})
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "agy-gemini")
+        self.assertTrue(self.state("resume-after.agy-claude").startswith(("2099-01-01", "2098-12-31")))
+        self.assertFalse(self.has("resume-after.agy-gemini"))
+
+    def test_an_agy_session_that_ends_quietly_with_an_empty_quota_is_a_limit(self):
+        self.runners(agy_claude="stops", quota={"3p-weekly": (0, "2099-01-01T05:00:00Z")})
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertFalse(self.has("01-a.attempts"))
+        self.assertEqual(self.state("01-a.runner"), "agy-gemini")
+
+    def test_an_agy_session_that_stops_with_quota_left_is_a_failed_attempt(self):
+        self.runners(agy_claude="stops")
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertTrue(self.has("01-a.failed"))
+        self.assertFalse(self.has("resume-after.agy-claude"))
+
+    def test_waits_for_the_earliest_reset_when_every_runner_is_limited(self):
+        self.runners(agy_claude="quota-error", agy_gemini="quota-error",
+                     quota={"3p-5h": (0, "2099-01-01T05:00:00Z"), "gemini-5h": (0, "2098-01-01T05:00:00Z")})
+        self.assertEqual(self.run_py("run"), "limit")
+        self.assertFalse(self.has("01-a.attempts"))
+        calls = len(self.agy_calls())
+        self.assertEqual(self.run_py("run"), "limit")
+        self.assertEqual(len(self.agy_calls()), calls)
+        mod = load_module()
+        mod.STATE = os.path.join(self.u, "state")
+        first = mod.resume_after({"runners": [{"name": "agy-claude"}, {"name": "agy-gemini"}]})
+        self.assertEqual(first.astimezone(dt.timezone.utc).year, 2098)
+        self.run_py("resume")
+        self.assertFalse([f for f in os.listdir(os.path.join(self.u, "state")) if f.startswith("resume-after")])
+
+    def test_a_runner_that_cannot_work_is_set_aside_without_an_attempt(self):
+        self.runners(agy_claude="signed-out")
+        self.config(claude_bin=os.path.join(self.tmp, "no-such-claude"))
+        self.assertEqual(self.run_py("run"), "finished")
+        self.assertEqual(self.state("01-a.runner"), "agy-gemini")
+        self.assertFalse(self.has("01-a.attempts"))
+        status = slurp(os.path.join(self.u, "STATUS.md"))
+        self.assertIn("claude set aside", status)
+        self.assertIn("agy-claude set aside", status)
+
+    def test_a_task_that_crashes_every_runner_is_given_up_in_the_end(self):
+        self.runners(claude="crash", agy_claude="signed-out", agy_gemini="signed-out", limit_wait_min=-10)
+        self.assertEqual(self.run_py("run"), "broken")
+        self.assertTrue(self.has("01-a.failed"))
+
+    def test_plan_and_self_test_cover_every_runner(self):
+        self.runners(claude="done")
+        plan = self.run_py("plan")
+        for name in ("claude", "agy-claude", "agy-gemini"):
+            self.assertIn("runner %s:" % name, plan)
+        self.assertTrue(self.run_py("self-test").endswith("OK"))
+        self._cfg["runners"][2]["model"] = "gemini-gone"
+        self.config()
+        out = self.run_py("self-test")
+        self.assertIn("agy has no model 'gemini-gone'", out)
+        self.assertTrue(out.endswith("FAILED"))
+
+    def test_a_bad_runner_list_is_refused(self):
+        self.task("01-a", "done")
+        for bad in ([{"name": "x", "cli": "codex"}], [{"cli": "claude"}],
+                    [{"name": "x", "cli": "claude"}, {"name": "x", "cli": "claude"}]):
+            self.config(runners=bad)
+            r = subprocess.run([sys.executable, os.path.join(self.u, "run.py"), "run"], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("config.json", r.stderr)
+        self.assertFalse(self.has("01-a.done"))
 
 
 class Parsing(unittest.TestCase):

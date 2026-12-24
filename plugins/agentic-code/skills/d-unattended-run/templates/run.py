@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Unattended-run dispatcher: runs tasks/*.md one by one, each in a fresh headless Claude Code session.
+"""Unattended-run dispatcher: runs tasks/*.md one by one, each in a fresh headless agent session.
 
 It thinks nothing and spends no tokens. A task is done only when its session creates
 state/<id>.done; the exit code does not count. A usage limit is never counted as an attempt:
-the reset time goes to state/resume-after and no session starts before it.
+the reset time goes to state/resume-after and no session starts before it. With "runners" in
+config.json (Claude Code and Antigravity, in order of preference) a limit only sets that runner
+aside: the same task goes on with the next one, and the run waits when none is left.
 
 Usage (from anywhere):
   python3 unattended/run.py run        one pass: run every runnable task, stop at a limit
   python3 unattended/run.py loop       repeat passes, sleeping until the reset, until nothing is left
   python3 unattended/run.py plan       show the order and what is runnable now; starts nothing
-  python3 unattended/run.py self-test  check the limit pattern, the reset parser, claude and its flags
+  python3 unattended/run.py self-test  check the limit pattern, the reset parser, every runner and its flags
   python3 unattended/run.py status     rewrite and print STATUS.md
   python3 unattended/run.py pause | resume | approve <id> | retry <id>
 
@@ -39,12 +41,16 @@ DEFAULTS = {
     "limit_wait_min": 30,
     "claude_bin": "claude",
     "extra_args": [],
+    "runners": [],
     "on_finish": "",
 }
+AGY_MODES = {"auto": ["--mode", "auto"], "acceptEdits": ["--mode", "accept-edits"],
+             "bypassPermissions": ["--dangerously-skip-permissions"]}
 
 # Broad on purpose: a limit taken for a failure burns three attempts in seconds.
 LIMIT_RE = re.compile(
-    r"hit your [\w -]*limit|usage limit|limit reached|rate.?limit|resets? (at )?\d|overloaded|\b529\b",
+    r"hit your [\w -]*limit|usage limit|limit reached|rate.?limit|resets? (at )?\d|overloaded|\b529\b"
+    r"|quota (reached|exhausted)|exhausted your|RESOURCE_EXHAUSTED",
     re.I)
 RESET_RE = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([\w/+-]+)\))?", re.I)
 LIMIT_SAMPLES = [
@@ -52,6 +58,7 @@ LIMIT_SAMPLES = [
     "Claude usage limit reached. Your limit will reset at 5pm (America/New_York).",
     "API Error: 529 {\"type\":\"overloaded_error\"}",
     "API Error: 429 rate_limit_error",
+    "You have exhausted your quota on this model.",
 ]
 
 
@@ -88,7 +95,32 @@ def config():
     except FileNotFoundError:
         pass
     cfg["workdir"] = os.path.normpath(os.path.join(HERE, cfg["workdir"]))
+    cfg["runners"] = runners(cfg)
     return cfg
+
+
+def runners(cfg):
+    """The configured runners with defaults filled in. Without a list: one nameless claude from the top-level keys."""
+    claude = {"cli": "claude", "bin": cfg["claude_bin"], "model": cfg["model"], "extra_args": cfg["extra_args"]}
+    agy = {"cli": "agy", "bin": "agy", "model": "", "extra_args": []}
+    out = []
+    for r in cfg["runners"] or [{"name": "", "cli": "claude"}]:
+        if r.get("cli") not in ("claude", "agy"):
+            sys.exit("config.json: a runner's cli is claude or agy, not %r" % r.get("cli"))
+        if cfg["runners"] and not re.match(r"[\w-]+$", r.get("name", "")):
+            sys.exit("config.json: every runner needs a name of letters, digits and -")
+        if r["cli"] == "agy" and not r.get("model"):
+            sys.exit("config.json: runner %s needs a model (see `agy models`)" % r["name"])
+        base = dict(claude if r["cli"] == "claude" else agy, permission_mode=cfg["permission_mode"])
+        base.update(r)
+        out.append(base)
+    if len(set(r["name"] for r in out)) < len(out):
+        sys.exit("config.json: two runners have the same name")
+    return out
+
+
+def label(runner):
+    return runner["name"] or runner["cli"]
 
 
 def say(msg):
@@ -194,7 +226,12 @@ def final_result(output):
                 obj = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(obj, dict) and (obj.get("type") == "result" or "is_error" in obj):
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("event") == "result" and isinstance(obj.get("result"), dict):  # agy
+                res = obj["result"]
+                return {"is_error": res.get("status") != "SUCCESS", "result": res.get("error") or res.get("response", "")}
+            if obj.get("type") == "result" or "is_error" in obj:
                 return obj
     return None
 
@@ -236,21 +273,64 @@ def parse_reset(text, ref=None):
     return t.astimezone(ref.tzinfo)
 
 
-def resume_after():
-    v = read("resume-after")
-    if not v:
-        return None
+def agy_quota(runner):
+    """[(fraction left, reset time or None)] for the runner's model group; [] if it cannot be read."""
+    group = "gemini-" if runner["model"].startswith("gemini") else "3p-"
     try:
-        return dt.datetime.fromisoformat(v)
+        out = subprocess.run([runner["bin"], "usage", "--json"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=60).stdout
+        buckets = [b for g in json.loads(out)["command"]["data"]["groups"] for b in g["buckets"]]
+        when = lambda t: dt.datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone() if t else None
+        return [(b["remaining_fraction"], when(b.get("reset_time"))) for b in buckets
+                if b["id"].startswith(group) and "remaining_fraction" in b]
+    except Exception:
+        return []
+
+
+def limit_reset(runner, output, timed_out, cfg):
+    """When the runner may be used again if this session stopped on a limit, otherwise None."""
+    later = now() + dt.timedelta(minutes=cfg["limit_wait_min"])
+    if runner["cli"] == "agy":
+        empty = [reset for left, reset in agy_quota(runner) if left < 0.01]
+        if empty:
+            return max([t for t in empty if t] or [later])
+    if timed_out or not stopped_on_limit(output):
+        return None
+    res = final_result(output)
+    return parse_reset(str(res.get("result", "")) if res else "\n".join(output.splitlines()[-15:])) or later
+
+
+def resume_file(runner):
+    return "resume-after" + ("." + runner["name"] if runner["name"] else "")
+
+
+def set_aside(runner, when):
+    touch(resume_file(runner), (when + dt.timedelta(minutes=2)).isoformat())
+
+
+def aside_until(runner):
+    """The moment before which the runner must not start, or None if it is free."""
+    try:
+        t = dt.datetime.fromisoformat(read(resume_file(runner)))
     except ValueError:
         return None
+    return t if t > now() else None
+
+
+def resume_after(cfg):
+    """None if a runner is free, otherwise the moment the first one is."""
+    times = [aside_until(r) for r in cfg["runners"]]
+    return None if None in times else min(times)
 
 
 # ---------- status ----------
 
 def account(cfg):
+    claude = next((r for r in cfg["runners"] if r["cli"] == "claude"), None)
+    if not claude:
+        return "Antigravity only"
     try:
-        out = subprocess.run([cfg["claude_bin"], "auth", "status"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run([claude["bin"], "auth", "status"], capture_output=True, text=True, timeout=30).stdout
         j = json.loads(out)
         return "%s (%s)" % (j.get("email") or j.get("account") or "logged in" if j.get("loggedIn") else "NOT logged in",
                             j.get("authMethod", "?"))
@@ -265,28 +345,28 @@ def last_line(tid):
     with open(os.path.join(LOGS, logs[-1]), errors="replace") as f:
         lines = [l.strip() for l in f if l.strip()]
     line = lines[-1] if lines else ""
-    try:
-        line = json.loads(line).get("result", line)
-    except Exception:
-        pass
+    line = (final_result(line) or {}).get("result", line)
     return str(line).replace("|", "/").replace("\n", " ")[:120]
 
 
 def write_status(cfg, note=""):
     rows = table()
-    ra = resume_after()
+    ra = resume_after(cfg)
+    free = ["%s %s" % (label(r), "until " + t.strftime("%Y-%m-%d %H:%M") if t else "free")
+            for r in cfg["runners"] for t in [aside_until(r)]]
     lines = ["# Unattended run: status", "",
              "Updated %s by run.py. %s" % (now().strftime("%Y-%m-%d %H:%M"), note), "",
              "- Account: %s" % read("account", "unknown"),
              "- Branch: %s" % (cfg["branch"] or "(not set)"),
              "- Paused: %s" % ("yes (python3 unattended/run.py resume)" if exists("pause") else "no"),
-             "- Next attempt not before: %s" % (ra.strftime("%Y-%m-%d %H:%M") if ra and ra > now() else "now"),
+             "- Next attempt not before: %s" % (ra.strftime("%Y-%m-%d %H:%M") if ra else "now"),
+             "- Runners: %s" % ", ".join(free),
              "- Finished: %s" % ("yes" if exists("finished") else "no"),
              "- Warnings: %s" % (read("warnings").replace("\n", "; ") or "none"),
-             "", "| Task | State | Attempts | Last log line |", "|---|---|---|---|"]
+             "", "| Task | State | Attempts | Last runner | Last log line |", "|---|---|---|---|---|"]
     for tid, _, st in rows:
-        lines.append("| %s | %s | %s | %s |" % (tid, st, read(tid + ".attempts", "0"),
-                                              last_line(tid) if st != "done" else ""))
+        lines.append("| %s | %s | %s | %s | %s |" % (tid, st, read(tid + ".attempts", "0"), read(tid + ".runner"),
+                                                   last_line(tid) if st != "done" else ""))
     lines += ["", "Pause: `python3 unattended/run.py pause`. Resume: `python3 unattended/run.py resume`, then "
               "`python3 unattended/run.py loop` (or wait for the next cron tick). Approve a review point: "
               "`python3 unattended/run.py approve <id>`. Retry a failed task: `python3 unattended/run.py retry <id>`.", ""]
@@ -319,15 +399,20 @@ def branch_problem(cfg):
     return ""
 
 
-def command(cfg):
+def command(runner):
     # stream-json keeps the whole session in the log (the record a reviewer reads); its last line is the result
-    cmd = [cfg["claude_bin"], "-p", "--output-format", "stream-json", "--verbose",
-           "--permission-mode", cfg["permission_mode"]]
-    if cfg["permission_mode"] == "auto":
+    if runner["cli"] == "agy":
+        # the prompt comes from stdin without -p; --no-server keeps the session's processes in our group
+        return [runner["bin"], "--no-server", "--output-format", "stream-json"] + \
+            AGY_MODES.get(runner["permission_mode"], ["--mode", runner["permission_mode"]]) + \
+            ["--model", runner["model"]] + list(runner["extra_args"])
+    cmd = [runner["bin"], "-p", "--output-format", "stream-json", "--verbose",
+           "--permission-mode", runner["permission_mode"]]
+    if runner["permission_mode"] == "auto":
         cmd += ["--permission-prompts", "none"]
-    if cfg["model"]:
-        cmd += ["--model", cfg["model"]]
-    return cmd + list(cfg["extra_args"])
+    if runner["model"]:
+        cmd += ["--model", runner["model"]]
+    return cmd + list(runner["extra_args"])
 
 
 def kill_group(pid, sig):
@@ -337,8 +422,8 @@ def kill_group(pid, sig):
         pass
 
 
-def run_task(cfg, tid, text):
-    """Returns (output, exit code, timed_out). Raises OSError if claude cannot be started."""
+def run_task(cfg, runner, tid, text):
+    """Returns (output, exit code, timed_out). Raises OSError if the runner cannot be started."""
     with open(os.path.join(HERE, "PREAMBLE.md")) as f:
         prompt = "%s\n\n---\n\nTask id: %s\n\n%s" % (f.read(), tid, text)
     os.makedirs(LOGS, exist_ok=True)
@@ -346,7 +431,7 @@ def run_task(cfg, tid, text):
     env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="0")
     timed_out = False
     with open(log, "w") as out:
-        p = subprocess.Popen(command(cfg), cwd=cfg["workdir"], stdin=subprocess.PIPE, stdout=out,
+        p = subprocess.Popen(command(runner), cwd=cfg["workdir"], stdin=subprocess.PIPE, stdout=out,
                              stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)
         try:
             p.communicate(prompt, timeout=cfg["task_timeout_min"] * 60)
@@ -375,8 +460,19 @@ def warn(msg):
         f.write("%s %s\n" % (now().strftime("%Y-%m-%d %H:%M"), msg))
 
 
-MAX_LIMITS_IN_A_ROW = 6  # a task that "hits a limit" this often is failing in a way the pattern misreads
+MAX_LIMITS_IN_A_ROW = 6  # per runner; a task that is put off this often is failing in a way we misread
 FAST_FAILS_TO_STOP = 3   # sessions in a row that end within a minute unfinished: auth or setup is broken
+
+
+def put_off(cfg, tid, runner, when):
+    """Sets the runner aside until when (None: limit_wait_min) without counting an attempt. False if the
+    task was put off too often in a row; then it is a failure."""
+    n = int(read(tid + ".limits", "0"))
+    if n >= MAX_LIMITS_IN_A_ROW * len(cfg["runners"]):
+        return False
+    touch(tid + ".limits", str(n + 1))
+    set_aside(runner, when or now() + dt.timedelta(minutes=cfg["limit_wait_min"]))
+    return True
 
 
 def one_pass(cfg):
@@ -386,8 +482,7 @@ def one_pass(cfg):
         if exists("pause"):
             write_status(cfg, "Paused.")
             return "paused"
-        ra = resume_after()
-        if ra and ra > now():
+        if resume_after(cfg):
             write_status(cfg, "Waiting for the usage limit to reset.")
             return "limit"
         problem = branch_problem(cfg)
@@ -415,15 +510,22 @@ def one_pass(cfg):
             return "stuck"
         tid, _, _ = nxt
         text = next(t[2] for t in tasks() if t[0] == tid)
-        say("start " + tid)
-        write_status(cfg, "Running %s." % tid)
+        runner = next((r for r in cfg["runners"] if not aside_until(r)), None)
+        if not runner:
+            continue
+        touch(tid + ".runner", label(runner))
+        say("start %s on %s" % (tid, label(runner)))
+        write_status(cfg, "Running %s on %s." % (tid, label(runner)))
         before = markers()
         started = time.time()
         try:
-            output, rc, timed_out = run_task(cfg, tid, text)
+            output, rc, timed_out = run_task(cfg, runner, tid, text)
         except OSError as e:
-            say("cannot start claude: %s" % e)
-            write_status(cfg, "NOT RUNNING: cannot start %s (%s)." % (cfg["claude_bin"], e))
+            if len(cfg["runners"]) > 1 and put_off(cfg, tid, runner, None):
+                warn("%s set aside: cannot start %s (%s)" % (label(runner), runner["bin"], e))
+                continue
+            say("cannot start %s: %s" % (runner["bin"], e))
+            write_status(cfg, "NOT RUNNING: cannot start %s (%s)." % (runner["bin"], e))
             return "broken"
         for m in sorted(markers() - before - {tid + ".done"}):
             os.remove(path(m))  # only the user approves, and a session marks only its own task done
@@ -436,18 +538,17 @@ def one_pass(cfg):
             fast_fails = 0
             continue
         tail = "\n".join(output.splitlines()[-15:])
-        limits = int(read(tid + ".limits", "0"))
-        if not timed_out and stopped_on_limit(output) and limits < MAX_LIMITS_IN_A_ROW:
-            touch(tid + ".limits", str(limits + 1))
-            res = final_result(output)
-            when = parse_reset(str(res.get("result", "")) if res else tail) or \
-                now() + dt.timedelta(minutes=cfg["limit_wait_min"])
-            when += dt.timedelta(minutes=2)
-            touch("resume-after", when.isoformat())
-            say("limit during %s (rc %s); next attempt after %s" % (tid, rc, when.strftime("%Y-%m-%d %H:%M")))
-            write_status(cfg, "Usage limit during %s." % tid)
-            return "limit"
-        if exists(tid + ".limits"):
+        when = limit_reset(runner, output, timed_out, cfg)
+        if when and put_off(cfg, tid, runner, when):
+            say("limit on %s during %s (rc %s); not used before %s" % (label(runner), tid, rc, read(resume_file(runner))))
+            continue
+        res = final_result(output)
+        errored = rc != 0 or res is None or res.get("is_error") is True
+        fast = errored and time.time() - started < 60
+        if fast and len(cfg["runners"]) > 1 and put_off(cfg, tid, runner, None):
+            warn("%s set aside: %s failed on it within a minute; check its log (login, flags, setup)" % (label(runner), tid))
+            continue
+        if len(cfg["runners"]) == 1 and exists(tid + ".limits"):
             os.remove(path(tid + ".limits"))
         n = int(read(tid + ".attempts", "0")) + 1
         touch(tid + ".attempts", str(n))
@@ -455,9 +556,7 @@ def one_pass(cfg):
         if n >= cfg["max_attempts"]:
             touch(tid + ".failed", tail)
             say("giving up on " + tid)
-        res = final_result(output)
-        errored = rc != 0 or res is None or res.get("is_error") is True
-        fast_fails = fast_fails + 1 if errored and time.time() - started < 60 else 0
+        fast_fails = fast_fails + 1 if fast else 0
         if fast_fails >= FAST_FAILS_TO_STOP:
             write_status(cfg, "STOPPED: %d sessions in a row failed within a minute; "
                               "check the last log (login, flags, setup)." % fast_fails)
@@ -494,13 +593,16 @@ def cmd_loop(cfg):
         print(result, flush=True)
         if result != "limit":
             return 0 if result in ("finished", "paused") else 1
-        wait = max(60, (resume_after() - now()).total_seconds()) if resume_after() else 60
+        ra = resume_after(cfg)
+        wait = max(60, (ra - now()).total_seconds()) if ra else 60
         time.sleep(min(wait, 3600))
 
 
 def cmd_plan(cfg):
     problem = branch_problem(cfg)
-    print("workdir: %s\nbranch: %s\ncommand: %s" % (cfg["workdir"], problem or "ok, " + cfg["branch"], " ".join(command(cfg))))
+    print("workdir: %s\nbranch: %s" % (cfg["workdir"], problem or "ok, " + cfg["branch"]))
+    for runner in cfg["runners"]:
+        print("runner %s: %s" % (label(runner), " ".join(command(runner))))
     rows = table()
     if not rows:
         print("  no tasks in unattended/tasks/")
@@ -516,6 +618,34 @@ def cmd_plan(cfg):
     return 1 if problem or not rows else 0
 
 
+def output_of(*cmd):
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return r.stdout + r.stderr
+
+
+def runner_problems(runner):
+    agy, mode = runner["cli"] == "agy", runner["permission_mode"]
+    flags = ["--mode", "--output-format", "--no-server", "--model"] if agy else ["--permission-mode", "--output-format"]
+    if mode == "auto" and not agy:
+        flags.append("--permission-prompts")
+    try:
+        h = output_of(runner["bin"], "--help")
+        problems = ["%s has no %s: update it" % (runner["cli"], f) for f in flags if f not in h]
+        if agy:
+            if mode not in AGY_MODES:
+                problems.append("agy has no permission mode %r" % mode)
+            if runner["model"] not in output_of(runner["bin"], "models").split():
+                problems.append("agy has no model %r (see `agy models`)" % runner["model"])
+            left = [f for f, _ in agy_quota(runner)]
+            if left:
+                print("%s: %d%% of its quota left" % (label(runner), min(left) * 100))
+            else:
+                problems.append("`agy usage --json` shows no quota for this model (signed in?)")
+        return problems
+    except Exception as e:
+        return ["cannot run %s: %s" % (runner["bin"], e)]
+
+
 def cmd_self_test(cfg):
     ok = True
     for s in LIMIT_SAMPLES:
@@ -529,15 +659,10 @@ def cmd_self_test(cfg):
     r = parse_reset(LIMIT_SAMPLES[0])
     print("reset of sample 1: %s" % (r.isoformat() if r else "NOT PARSED"))
     ok = ok and r is not None
-    try:
-        h = subprocess.run([cfg["claude_bin"], "--help"], capture_output=True, text=True, timeout=60).stdout
-        for flag in ("--permission-mode", "--output-format") + (("--permission-prompts",) if cfg["permission_mode"] == "auto" else ()):
-            if flag not in h:
-                print("FAIL claude has no %s: update Claude Code" % flag)
-                ok = False
-    except Exception as e:
-        print("FAIL cannot run %s: %s" % (cfg["claude_bin"], e))
-        ok = False
+    for runner in cfg["runners"]:
+        for problem in runner_problems(runner):
+            print("FAIL %s: %s" % (label(runner), problem))
+            ok = False
     print("account: " + account(cfg))
     print("OK" if ok else "FAILED")
     return 0 if ok else 1
@@ -565,15 +690,15 @@ def main(argv):
         touch("pause")
         return 0
     if cmd == "resume":
-        for n in ("pause", "resume-after", "finished"):
-            if exists(n):
+        for n in os.listdir(STATE):
+            if n in ("pause", "finished") or n.startswith("resume-after"):
                 os.remove(path(n))
         return 0
     if cmd in ("approve", "retry") and arg:
         if cmd == "approve":
             touch(arg + ".approved")
         else:
-            for n in (".failed", ".attempts"):
+            for n in (".failed", ".attempts", ".limits"):
                 if exists(arg + n):
                     os.remove(path(arg + n))
             if exists("finished"):
