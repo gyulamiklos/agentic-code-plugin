@@ -2,6 +2,11 @@
 
 Tartós döntésenként egy bejegyzés, legújabb felül. Ha egy döntés változik, a helyén javítjuk (a változás dátumával), nem duplikáljuk.
 
+## 2026-12-24 · Limitnél másik szolgáltatón folytatódik a felügyelet nélküli futás
+- **Döntés:** A `run.py` `runners` listája sorrendben `claude` és `agy` futtatókat ismer. Limitnél csak az a futtató marad ki a saját resetjéig, ugyanaz a feladat a következőn folytatódik; a reset után az előrébb álló kapja a munkát. Az `agy` limitjét az `agy usage --json` dönti el, modellcsoportonként. Egy szolgáltatón belül több fiók továbbra sem támogatott. Lista nélkül a működés változatlan.
+- **Miért:** A futás idejének nagy részét a limitre várás vitte el; az Antigravityben a Claude- és a Gemini-keret külön fogy, így egy előfizetés két további futtató. A szolgáltató saját CLI-je a felhasználó saját fiókjával nem fiókváltás.
+- **Érinti:** `d-unattended-run` (`run.py`, `PREAMBLE.md`, `SKILL.md`, `why.md`), README, `tests/test_unattended_run.py`. Spec: `docs/specs/2026-12-24-unattended-runner-fallback.md`.
+
 ## 2026-11-08 · Orkesztrált megvalósítás: munkadarabonként egy al-ügynök, csak javaslatra (0.7.0)
 - **Döntés:** Új `orchestrate` skill. A fő munkamenet vezényel; két vagy több független munkadarabnál (nem feladatonként) vagy több repónál egy-egy `implementer` al-ügynök (Sonnet) dolgozik a saját worktree-jében, helyben commitol, push és merge nélkül; a felületek előre rögzítettek; a vezénylő minden diffet elolvas, merge után checket futtat, a végén egy friss `reviewer` (fő modell, csak olvas) a spechez méri. Csak javasol, a felhasználó dönt; legfeljebb 3 darab egyszerre, darabonként legfeljebb 2 javítási kör. A két ügynök a pluginnal jön (`plugins/agentic-code/agents/`). Az A/B mérés az `improve-workflow` része: két fej nélküli `claude -p` futás két homokozó-klónban, a költség a `total_cost_usd`-ből és a `modelUsage`-ből (al-ügynökökkel együtt; a `usage` csak a fő szál, próbával ellenőrizve).
 - **Miért:** Nagy, szétválasztható munkánál a falióra-idő és a tiszta fő kontextus nyer; a több ügynök több tokenbe kerül, ezért a „megéri” szabály és a mérés a skill része. Al-ügynök nem indíthat al-ügynököt, ezért az A/B fej nélküli futásokkal megy.
