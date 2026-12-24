@@ -92,6 +92,7 @@ Plus a **project guard** hook (works in both Claude Code and Antigravity): if a 
 
 ## What's new
 
+- **0.11.0 (2026-12-24):** unattended runs started in parallel spread over the free subscriptions by themselves; `run.py usage` shows which quota is free, limited or in use.
 - **0.10.0 (2026-12-24):** `d-unattended-run` goes on with another provider's subscription at a usage limit: Claude Code first, then Antigravity with its separate Claude and Gemini quotas.
 - **0.9.0 (2026-12-19):** native Antigravity + multi-agent compatibility — root `plugin.json` and `hooks.json`, dual-platform `guard.py` (Claude Code + Antigravity, `.agents/guard.json` + `.claude/guard.json`), dual-compatible subagents, alphabetical skill prefixes (`a-resume-work` … `r-commit-writing`) so all 18 skills load in Antigravity, and `AGENTS.md`-first project setup with `@AGENTS.md` wrappers for `CLAUDE.md` / `GEMINI.md`.
 - **0.8.0 (2026-12-18):** ordered skill names (`a-resume-work`, `b-save-work`, `c-spec` …); new `d-unattended-run`: plans and prepares an unattended run of up to ten hours.
