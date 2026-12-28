@@ -1,6 +1,6 @@
 # Tervezési kapu, gyorsított futás, döntéslista, párhuzamos szálak (0.12.0)
 
-Állapot: jóváhagyva (2026-12-28), megvalósítás alatt. Érinti: `c-spec`, `d-unattended-run`, `b-save-work`, `a-resume-work`, `q-git-workflow`.
+Állapot: megvalósítva (2026-12-28), a mérés hátravan. Érinti: `c-spec`, `d-unattended-run`, `b-save-work`, `a-resume-work`, `q-git-workflow`.
 
 ## Cél
 Kevesebb elkerülhető újramunka nagy változásoknál, hosszabb beszélgetés nélkül. A felhasználó a drága munka előtt azt a néhány dolgot dönti el, amit a kódból nem lehet kiolvasni. Ha erre nincs ideje, akkor is indíthat futást: ilyenkor az ügynök dönt, és úgy építi fel a munkát, hogy a tévedés olcsó legyen. Több feature haladhat egyszerre, külön worktree-ben, egymás zavarása nélkül.
@@ -23,64 +23,64 @@ Kevesebb elkerülhető újramunka nagy változásoknál, hosszabb beszélgetés 
 ## Viselkedés
 
 ### A. Tervezési kapu (`c-spec`)
-- [ ] A kapu csak **nagy** változásnál lép be. Nagy, ha legalább egy igaz: új felhasználói folyamat vagy felület; több szerepkör; ízlésen múlik; felügyelet nélkül fut majd. Minden másnál a `c-spec` a mostani.
-- [ ] Előbb a kód felderítése, utána kérdés. Amit a kód megválaszol, azt nem kérdezi meg.
-- [ ] A spec elkészülte előtt a felhasználó egy képernyőnyi összefoglalót kap, és csak javítania kell:
+- [x] A kapu csak **nagy** változásnál lép be. Nagy, ha legalább egy igaz: új felhasználói folyamat vagy felület; több szerepkör; ízlésen múlik; felügyelet nélkül fut majd. Minden másnál a `c-spec` a mostani.
+- [x] Előbb a kód felderítése, utána kérdés. Amit a kód megválaszol, azt nem kérdezi meg.
+- [x] A spec elkészülte előtt a felhasználó egy képernyőnyi összefoglalót kap, és csak javítania kell:
   1. **Ki mit csinál:** szereplőnként a folyamat lépései, a hellyel együtt (melyik felületen).
   2. **Feltevések:** legfeljebb hét, a tévedés ára szerint sorba rakva, mindegyik mellett az alapértelmezés.
   3. **Ami soha nem történhet meg:** például „privát adat nem hagyja el a gépet”.
-- [ ] **Látható minta a drága rész előtt:** ízlésfüggő munkánál kattintható vázlat, állókép vagy rövid részlet. A teljes megépítés csak ennek jóváhagyása után jön.
-- [ ] **Az invariánsok az első feladatban tesztté válnak.** A teszt a teljes felületet nézi (minden tábla, minden kimenet, minden végpont), nem egy példát, és bukik, ha új elem ellenőrzés nélkül marad.
-- [ ] Cél: 10–20 perc, legfeljebb két kör. Vége, ha a maradék kérdés egyik feladatot sem változtatná meg.
-- [ ] A spec végén „Nyitott kérdések” áll: üres, vagy mindegyiknél ott a választott alapértelmezés. Felügyelet nélküli futás csak ilyen specből indul, a gyorsított mód kivételével.
+- [x] **Látható minta a drága rész előtt:** ízlésfüggő munkánál kattintható vázlat, állókép vagy rövid részlet. A teljes megépítés csak ennek jóváhagyása után jön.
+- [x] **Az invariánsok az első feladatban tesztté válnak.** A teszt a teljes felületet nézi (minden tábla, minden kimenet, minden végpont), nem egy példát, és bukik, ha új elem ellenőrzés nélkül marad.
+- [x] Cél: 10–20 perc, legfeljebb két kör. Vége, ha a maradék kérdés egyik feladatot sem változtatná meg.
+- [x] A spec végén „Nyitott kérdések” áll: üres, vagy mindegyiknél ott a választott alapértelmezés. Felügyelet nélküli futás csak ilyen specből indul, a gyorsított mód kivételével.
 
 ### B. Gyorsított futás (`d-unattended-run quick [cél]`)
 Vészhelyzeti mód arra, amikor a felhasználónak nincs ideje tervezni vagy átnézni, de a kihagyott futás rosszabb volna.
 
 **Indítás**
-- [ ] A felhasználó dönt róla, saját belátása szerint. A `quick` szó egyben a jóváhagyás: nincs feladattábla-egyeztetés és tervezési kapu. Az ügynök nem beszéli le; egy mondatban megmondja, mi marad átnézetlen.
-- [ ] Az ügynök felajánlhatja, de magától nem választhatja.
-- [ ] Kérdés csak akkor van, ha nincs cél, vagy a munka pénzbe kerülne, éles rendszert vagy visszafordíthatatlan adatot érintene. Legfeljebb egy üzenet.
-- [ ] **Először a beállítás:** ág, elosztó, bejelentkezés, `self-test`, zöld check. Ami a felhasználót igényli, az itt derül ki. Ezután az ügynök kiírja: „Elmehetsz.” Csak ezután tervez, indít, és megvárja az első feladat végét.
+- [x] A felhasználó dönt róla, saját belátása szerint. A `quick` szó egyben a jóváhagyás: nincs feladattábla-egyeztetés és tervezési kapu. Az ügynök nem beszéli le; egy mondatban megmondja, mi marad átnézetlen.
+- [x] Az ügynök felajánlhatja, de magától nem választhatja.
+- [x] Kérdés csak akkor van, ha nincs cél, vagy a munka pénzbe kerülne, éles rendszert vagy visszafordíthatatlan adatot érintene. Legfeljebb egy üzenet.
+- [x] **Először a beállítás:** ág, elosztó, bejelentkezés, `self-test`, zöld check. Ami a felhasználót igényli, az itt derül ki. Ezután az ügynök kiírja: „Elmehetsz.” Csak ezután tervez, indít, és megvárja az első feladat végét.
 
 **A sor felépítése**
-- [ ] A feltevések és a „soha” lista a `unattended/briefs/assumptions.md` fájlba kerülnek; minden feladat ezt olvassa.
-- [ ] Sorrend: (1) invariáns-tesztek és ismert hibák; (2) egyértelmű, géppel ellenőrizhető feladatok; (3) ízlésfüggő munkából csak vázlat vagy két-három változat.
-- [ ] Ami egy ízlésbeli vagy alapvető döntésre épül, `review: true` jelzést kap. Az elosztó ezt félreteszi, és a független feladatokkal megy tovább; ehhez nem kell új kód.
-- [ ] Egy feladat egy önállóan visszavonható commit. Adatséma csak bővülhet; valódi adaton semmi nem fut.
-- [ ] Ha kevés a biztos feladat, a sor rövid. Nem tölti ki az időt.
+- [x] A feltevések és a „soha” lista a `unattended/briefs/assumptions.md` fájlba kerülnek; minden feladat ezt olvassa.
+- [x] Sorrend: (1) invariáns-tesztek és ismert hibák; (2) egyértelmű, géppel ellenőrizhető feladatok; (3) ízlésfüggő munkából csak vázlat vagy két-három változat.
+- [x] Ami egy ízlésbeli vagy alapvető döntésre épül, `review: true` jelzést kap. Az elosztó ezt félreteszi, és a független feladatokkal megy tovább; ehhez nem kell új kód.
+- [x] Egy feladat egy önállóan visszavonható commit. Adatséma csak bővülhet; valódi adaton semmi nem fut.
+- [x] Ha kevés a biztos feladat, a sor rövid. Nem tölti ki az időt.
 
 **Ami gyorsított módban sem marad el**
-- [ ] Külön ág, nincs push, PR vagy merge; jogosultságok és homokozó a skill 4. szakasza szerint; `self-test`; az őszinteségi előszó; piros checkkel nincs kész feladat.
+- [x] Külön ág, nincs push, PR vagy merge; jogosultságok és homokozó a skill 4. szakasza szerint; `self-test`; az őszinteségi előszó; piros checkkel nincs kész feladat.
 
 **Utána**
-- [ ] A `STATE.md` jelzi: „gyorsított futás, átnézésre vár”, az ággal együtt. Az ágból PR csak a döntéslista átnézése után készül.
-- [ ] Ha már van egy átnézetlen gyorsított futás, az ügynök az újabb előtt egyszer szól, de nem tiltja.
+- [x] A `STATE.md` jelzi: „gyorsított futás, átnézésre vár”, az ággal együtt. Az ágból PR csak a döntéslista átnézése után készül.
+- [x] Ha már van egy átnézetlen gyorsított futás, az ügynök az újabb előtt egyszer szól, de nem tiltja.
 
 ### C. Döntéslista a futás végén (`run.py`, `PREAMBLE.md`)
-- [ ] A feladat jegyzetében kötött formájú „Decisions” rész van, soronként: `- [ask] mit döntött; mi volt a másik út; hogyan vonható vissza` vagy `- [fyi] …`.
-- [ ] `ask` csak az, amit a felhasználó észrevenne, vagy később drága visszavonni: látható viselkedés, adatmodell, biztonság, jogosultság, költség. Minden más `fyi`, nem vár jóváhagyásra, és a döntésnaplóba csak akkor kerül, ha a jövőbeli munkát irányítja.
-- [ ] Az elosztó minden feladat után, token nélkül összegyűjti ezeket a `STATUS.md` „For you to decide” részébe, feladatazonosítóval. A `fyi` sorokból csak a darabszám látszik. Félbemaradt futásnál is megvan a lista.
-- [ ] Hiányzó vagy hibás „Decisions” rész nem állít meg semmit; a `STATUS.md` jelzi, melyik jegyzetből hiányzik.
-- [ ] Reggel az ügynök az `ask` tételeket egyetlen számozott listában teszi fel, javaslattal. A válasz után a naplóban a jelölés elfogadottra vagy visszavontra változik.
+- [x] A feladat jegyzetében kötött formájú „Decisions” rész van, soronként: `- [ask] mit döntött; mi volt a másik út; hogyan vonható vissza` vagy `- [fyi] …`.
+- [x] `ask` csak az, amit a felhasználó észrevenne, vagy később drága visszavonni: látható viselkedés, adatmodell, biztonság, jogosultság, költség. Minden más `fyi`, nem vár jóváhagyásra, és a döntésnaplóba csak akkor kerül, ha a jövőbeli munkát irányítja.
+- [x] Az elosztó minden feladat után, token nélkül összegyűjti ezeket a `STATUS.md` „For you to decide” részébe, feladatazonosítóval. A `fyi` sorokból csak a darabszám látszik. Félbemaradt futásnál is megvan a lista.
+- [x] Hiányzó vagy hibás „Decisions” rész nem állít meg semmit; a `STATUS.md` jelzi, melyik jegyzetből hiányzik.
+- [x] Reggel az ügynök az `ask` tételeket egyetlen számozott listában teszi fel, javaslattal. A válasz után a naplóban a jelölés elfogadottra vagy visszavontra változik.
 
 ### D. Állapotfájl és súrlódás (`b-save-work`)
-- [ ] A `STATE.md` legfeljebb kb. 6 kB. Mentés végén a skill `wc -c`-vel megnézi, és ha több, rövidít.
-- [ ] A súrlódáslistán legfeljebb hét tétel marad. Technikai tudnivaló (parancs, eszközhiba kerülőútja) a projekt jegyzetébe kerül, nem ide.
-- [ ] Ha egy súrlódás másodszor fordul elő, a mentés nem új sort ír, hanem egy megoldást javasol: szkript, teszt vagy törlés. A felhasználó dönt.
+- [x] A `STATE.md` legfeljebb kb. 6 kB. Mentés végén a skill `wc -c`-vel megnézi, és ha több, rövidít.
+- [x] A súrlódáslistán legfeljebb hét tétel marad. Technikai tudnivaló (parancs, eszközhiba kerülőútja) a projekt jegyzetébe kerül, nem ide.
+- [x] Ha egy súrlódás másodszor fordul elő, a mentés nem új sort ír, hanem egy megoldást javasol: szkript, teszt vagy törlés. A felhasználó dönt.
 
 ### E. Párhuzamos szálak (`q-git-workflow`, `a-resume-work`, `b-save-work`)
 Szál: egy feature, saját ággal, worktree-vel és munkamenettel, amelyet a felhasználó vezet. Az `e-orchestrate` ettől eltér: ott egy vezénylő oszt szét egyetlen specet.
-- [ ] **Indítás előtt** az ügynök `git fetch` után megnézi a futó szálakat (`git worktree list`, távoli ágak, nyitott PR-ok). Ha a feature már készül valahol, azt folytatja, nem kezd másikat.
-- [ ] **Fájlok szétosztása:** a spec felsorolja, mely területekhez nyúl. Ha két szál ugyanazt a fájlt érdemben módosítaná, az ügynök szól, és egymás utáni sorrendet vagy egy közös alap előbbi beolvasztását javasolja.
-- [ ] **Létrehozás:** `git worktree add .worktrees/<szál> -b feat/<szál> origin/<alapág>`. A `.worktrees/` gitignore-olt. Utána függőségek telepítése és a szükséges gitignore-olt fájlok átvitele, név szerint. Éles kulcs és valódi adat nem megy át kérdés nélkül.
-- [ ] **Saját port és saját fejlesztői adat** szálanként, a spec „Állapot” részébe írva. Két szál nem használ közös fejlesztői adatbázist.
-- [ ] **A szál jegyzete a saját specje:** az „Állapot” rész tartja, mi kész, mi jön, melyik port és mappa az övé, és a szál döntéseit. A `STATE.md`-t és a döntésnaplót a szál csak a PR előtti utolsó lépésben írja át, miután az alapágat magába olvasztotta. Így ezek nem ütköznek menet közben. Közös jegyzettárnál (L1, L2) annak a szabályai érvényesek.
-- [ ] **`a-resume-work`:** ha több worktree van, szálanként egy sort ír: ág, hol tart, mi vár a felhasználóra. Csak az „Állapot” részeket olvassa.
-- [ ] **Beolvasztás egyenként:** előbb a kisebb, vagy amelyikre a másik épül. Minden merge után a többi szál magába olvasztja az új alapágat, és lefuttatja a checket.
-- [ ] **Hány szál:** kezdésnek kettő, háromnál több nem ajánlott. A szűk hely a felhasználó átnézése: ha két kész szál vár átnézésre, az ügynök újabb helyett ezt javasolja.
-- [ ] **Felügyelet nélküli futás egy szálban** futhat, amíg a felhasználó egy másikban dolgozik; a futások keretmegosztása változatlan.
-- [ ] **Zárás:** beolvasztás után a worktree törlése. Előtte az ügynök megnézi a nem commitolt és a gitignore-olt fájlokat, mert ezek elvesznének; ha talál megőrzendőt, kérdez.
+- [x] **Indítás előtt** az ügynök `git fetch` után megnézi a futó szálakat (`git worktree list`, távoli ágak, nyitott PR-ok). Ha a feature már készül valahol, azt folytatja, nem kezd másikat.
+- [x] **Fájlok szétosztása:** a spec felsorolja, mely területekhez nyúl. Ha két szál ugyanazt a fájlt érdemben módosítaná, az ügynök szól, és egymás utáni sorrendet vagy egy közös alap előbbi beolvasztását javasolja.
+- [x] **Létrehozás:** `git worktree add .worktrees/<szál> -b feat/<szál> origin/<alapág>`. A `.worktrees/` gitignore-olt. Utána függőségek telepítése és a szükséges gitignore-olt fájlok átvitele, név szerint. Éles kulcs és valódi adat nem megy át kérdés nélkül.
+- [x] **Saját port és saját fejlesztői adat** szálanként, a spec „Állapot” részébe írva. Két szál nem használ közös fejlesztői adatbázist.
+- [x] **A szál jegyzete a saját specje:** az „Állapot” rész tartja, mi kész, mi jön, melyik port és mappa az övé, és a szál döntéseit. A `STATE.md`-t és a döntésnaplót a szál csak a PR előtti utolsó lépésben írja át, miután az alapágat magába olvasztotta. Így ezek nem ütköznek menet közben. Közös jegyzettárnál (L1, L2) annak a szabályai érvényesek.
+- [x] **`a-resume-work`:** ha több worktree van, szálanként egy sort ír: ág, hol tart, mi vár a felhasználóra. Csak az „Állapot” részeket olvassa.
+- [x] **Beolvasztás egyenként:** előbb a kisebb, vagy amelyikre a másik épül. Minden merge után a többi szál magába olvasztja az új alapágat, és lefuttatja a checket.
+- [x] **Hány szál:** kezdésnek kettő, háromnál több nem ajánlott. A szűk hely a felhasználó átnézése: ha két kész szál vár átnézésre, az ügynök újabb helyett ezt javasolja.
+- [x] **Felügyelet nélküli futás egy szálban** futhat, amíg a felhasználó egy másikban dolgozik; a futások keretmegosztása változatlan.
+- [x] **Zárás:** beolvasztás után a worktree törlése. Előtte az ügynök megnézi a nem commitolt és a gitignore-olt fájlokat, mert ezek elvesznének; ha talál megőrzendőt, kérdez.
 
 ## Nem része
 - Külön szkript vagy felület a szálak kezelésére; ágensek mérése feladattípusonként, adatbázis az állapothoz.
@@ -102,15 +102,21 @@ Szál: egy feature, saját ággal, worktree-vel és munkamenettel, amelyet a fel
 
 A `quick` nem külön skill: ugyanaz az elosztó, előszó és utóellenőrzés, csak a tervezés más. A szkriptben nincs külön mód.
 
+## Eltérések megvalósításkor
+- A `task.md` nem változott: a „Decisions” formát az előszó adja minden feladatnak.
+- Címkézett `[ask]` vagy `[fyi]` tétel a jegyzet bármely részében számít; a címke nélküli `ask`-nak számít, hogy döntés ne vesszen el.
+- A feladat munkája és a jegyzetei két külön commit, mert a közös állapotfájl miatt a visszavonás ütközött volna.
+- A gyorsított mód nem küld kódot olyan szolgáltatóhoz, amelyet a projekt még nem hagyott jóvá.
+
 ## Feladatok
-1. [ ] `run.py` döntéslista, előbb a tesztek: vegyes `ask` és `fyi`, hiányzó rész, hibás sor, `|` a szövegben, félbemaradt sor.
-2. [ ] `PREAMBLE.md` és `task.md`: a „Decisions” forma. Teszt: a sablon példája átmegy az elosztó olvasóján.
-3. [ ] `c-spec`: tervezési kapu.
-4. [ ] `d-unattended-run`: gyorsított mód és a 7. szakasz.
-5. [ ] `b-save-work`: méretkorlát és súrlódásszabály.
-6. [ ] Párhuzamos szálak: `q-git-workflow` és a hivatkozott fájl, `a-resume-work`, `b-save-work`.
-7. [ ] `why.md`, README, döntésnapló, manifestek: 0.12.0.
-8. [ ] Friss `reviewer` a teljes diffre e spec alapján.
+1. [x] `run.py` döntéslista, előbb a tesztek: vegyes `ask` és `fyi`, hiányzó rész, hibás sor, `|` a szövegben, félbemaradt sor.
+2. [x] `PREAMBLE.md` és `task.md`: a „Decisions” forma. Teszt: a sablon példája átmegy az elosztó olvasóján.
+3. [x] `c-spec`: tervezési kapu.
+4. [x] `d-unattended-run`: gyorsított mód és a 7. szakasz.
+5. [x] `b-save-work`: méretkorlát és súrlódásszabály.
+6. [x] Párhuzamos szálak: `q-git-workflow` és a hivatkozott fájl, `a-resume-work`, `b-save-work`.
+7. [x] `why.md`, README, döntésnapló, manifestek: 0.12.0.
+8. [x] Friss `reviewer` a teljes diffre e spec alapján.
 
 ## Ellenőrzés
 - `scripts/check.sh` zöld.
