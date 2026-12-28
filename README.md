@@ -46,16 +46,17 @@ Or link the local checkout directly in `~/.gemini/config/plugins.json` (or works
 - **New project:** create an empty folder, open Claude Code in it, run `/agentic-code:f-project-setup new`. Answer the questions; review the file plan; approve.
 - **Existing project:** open Claude Code in the repo, run `/agentic-code:f-project-setup existing`. You get an audit table and a numbered list of proposals; pick what to apply. Changes land on a `chore/claude-setup` branch.
 - **Every day:** `/agentic-code:a-resume-work` at the start, `scripts/check.sh` before a commit (the pre-commit hook runs it anyway), `/agentic-code:b-save-work` at the end.
-- **While you are away:** `/agentic-code:d-unattended-run <spec>` plans a queue of small tasks with you, builds it under `unattended/`, checks it, and gives you the one command that starts it; the next morning it reviews what came out.
+- **While you are away:** `/agentic-code:d-unattended-run <spec>` plans a queue of small tasks with you, builds it under `unattended/`, checks it, and gives you the one command that starts it; the next morning it reviews what came out. No time to plan? `/agentic-code:d-unattended-run quick <goal>` starts at once, on its own assumptions.
+- **Several features at once:** say so; each gets its own worktree, port, development data and notes, and they are merged one at a time (`q-git-workflow`).
 
 ## What is inside
 
 | Skill | Invoked | What it does |
 |---|---|---|
-| `a-resume-work` | `/agentic-code:a-resume-work [topic]` | Picks up work from the one-page `STATE.md`, checks it against git and open PRs; with team notes it starts from the digest of what changed and what waits for you |
+| `a-resume-work` | `/agentic-code:a-resume-work [topic]` | Picks up work from the one-page `STATE.md`, checks it against git and open PRs, and lists your parallel threads; with team notes it starts from the digest of what changed and what waits for you |
 | `b-save-work` | `/agentic-code:b-save-work [summary]` | Writes the session's outcome into `STATE.md`, the decision and bug logs (decisions only when they guide future work), archives closed items, and keeps the README's "What's new" short; with shared notes it creates, checks and saves note files through `scripts/notes.py` |
-| `c-spec` | automatically for non-trivial changes, or `/agentic-code:c-spec <feature>` | Explore read-only, interview you about the hard parts, write a self-contained spec with tasks and an end-to-end check, implement it in a fresh session, review against it |
-| `d-unattended-run` | `/agentic-code:d-unattended-run [spec or goal]` | Plans a run of up to about ten hours while you are away: a queue of 30–40 minute tasks, each in a fresh headless session, started by a token-free dispatcher that waits out usage limits or goes on with another provider's subscription (Claude Code, then Antigravity), spreads parallel runs over the free quotas, respects dependencies and review points, writes a status page and never runs on the default branch; plus a preamble that keeps an unwatched agent honest and a morning review |
+| `c-spec` | automatically for non-trivial changes, or `/agentic-code:c-spec <feature>` | Explore read-only, interview you about the hard parts (for a large change: who does what, assumptions, what must never happen, and a sample where taste decides), write a self-contained spec with tasks and an end-to-end check, implement it in a fresh session, review against it |
+| `d-unattended-run` | `/agentic-code:d-unattended-run [quick] [spec or goal]` | Plans a run of up to about ten hours while you are away: a queue of 30–40 minute tasks, each in a fresh headless session, started by a token-free dispatcher that waits out usage limits or goes on with another provider's subscription (Claude Code, then Antigravity), spreads parallel runs over the free quotas, respects dependencies and review points, writes a status page with the decisions that need you and never runs on the default branch; plus a preamble that keeps an unwatched agent honest and a morning review |
 | `e-orchestrate` | proposed by `c-spec` for large or multi-repo work, or `/agentic-code:e-orchestrate <spec>` | Splits a spec into a few independent chunks (or one per repo), fixes the interfaces first, lets one `implementer` subagent on Sonnet build each chunk in its own git worktree, then reviews, merges and checks; starts only after you agree |
 | `f-project-setup` | `/agentic-code:f-project-setup [new\|existing\|join]` | Interviews you and scaffolds a new project, audits an existing one and proposes and applies a restructure, or brings a new teammate into a project that has shared notes |
 | `g-improve-workflow` | `/agentic-code:g-improve-workflow [topic]` | A short retro: where time and tokens went, what reliable sources recommend, a few measured changes for you to pick, and a way to measure a change by replaying the same task on two sandbox clones |
@@ -68,7 +69,7 @@ Or link the local checkout directly in `~/.gemini/config/plugins.json` (or works
 | `n-working-mode` | automatically | Context order (state file → `CLAUDE.md` → targeted search), token hygiene, subagent briefing, safety rules |
 | `o-quality-gate` | automatically, before code changes | Acceptance criteria, test first, one-command check, diff self-review, definition of done, stop rule; the test level scales with how big and how dangerous the change is, and a missing test is written down as test debt |
 | `p-match-the-codebase` | automatically, when writing code | Reuse before adding, no new dependency without asking, the file's idiom, what we never ship |
-| `q-git-workflow` | automatically, before branch/commit/PR | One change per repo and branch, commit style, permission for push and PR, cross-repo changes, branch cleanup |
+| `q-git-workflow` | automatically, before branch/commit/PR | One change per repo and branch, commit style, permission for push and PR, cross-repo changes, branch cleanup, several features in parallel worktrees |
 | `r-commit-writing` | automatically, when writing a commit, PR, code comment or README | Text a later agent can act on: exact values, root cause, what callers must change; a PR body under Problem, Change, Compatibility, Testing; comments say why; the project's own conventions win |
 
 The `i-design` and `k-seo` skills each bring a checker you or Claude run on request, using only python3: `slop_check.py` finds code-level tells of generic design (animating everything, gradient text, disabled zoom, fonts from a CDN, inflated copy), and `seo_check.py` checks built pages or URLs for metadata, canonicals, headings, JSON-LD, images, text visible without JavaScript, `robots.txt` per search and AI crawler, and the sitemap.
@@ -92,11 +93,10 @@ Plus a **project guard** hook (works in both Claude Code and Antigravity): if a 
 
 ## What's new
 
+- **0.12.0 (2026-12-28):** a short planning gate in `c-spec` for large changes, `d-unattended-run quick <goal>` for when you have no time to plan, the decisions that need you listed in `STATUS.md`, and rules for several features in parallel worktrees; replace `run.py` and `PREAMBLE.md` copied into a project earlier.
 - **0.11.1 (2026-12-24):** unattended runs on Antigravity no longer stop silently at a denied action or a symlinked project path; new `run.py start` and a Linux sandbox template (`start.sh`); the two agents start in Antigravity too.
 - **0.11.0 (2026-12-24):** unattended runs started in parallel spread over the free subscriptions by themselves; `run.py usage` shows which quota is free, limited or in use.
 - **0.10.0 (2026-12-24):** `d-unattended-run` goes on with another provider's subscription at a usage limit: Claude Code first, then Antigravity with its separate Claude and Gemini quotas.
-- **0.9.0 (2026-12-19):** native Antigravity + multi-agent compatibility — root `plugin.json` and `hooks.json`, dual-platform `guard.py` (Claude Code + Antigravity, `.agents/guard.json` + `.claude/guard.json`), dual-compatible subagents, alphabetical skill prefixes (`a-resume-work` … `r-commit-writing`) so all 18 skills load in Antigravity, and `AGENTS.md`-first project setup with `@AGENTS.md` wrappers for `CLAUDE.md` / `GEMINI.md`.
-- **0.8.0 (2026-12-18):** ordered skill names (`a-resume-work`, `b-save-work`, `c-spec` …); new `d-unattended-run`: plans and prepares an unattended run of up to ten hours.
 
 Older versions: see the commit history. Update with `/plugin marketplace update agentic-code-plugin`.
 

@@ -2,6 +2,11 @@
 
 Tartós döntésenként egy bejegyzés, legújabb felül. Ha egy döntés változik, a helyén javítjuk (a változás dátumával), nem duplikáljuk.
 
+## 2026-12-28 · Tervezési kapu, gyorsított futás, döntéslista, párhuzamos szálak (0.12.0)
+- **Döntés:** Nagy változásnál a `c-spec` rövid kaput kér: ki mit csinál, feltevések, mi nem történhet meg soha, és ízlésfüggő munkánál előbb minta. A `d-unattended-run quick` tervezés nélkül indul; csak a felhasználó választhatja, és a `quick` szó a jóváhagyás. A futás döntéseiből csak az `[ask]` vár jóváhagyásra, ezeket a `run.py` gyűjti a `STATUS.md`-be. Párhuzamos feature-nél a szál a saját specjébe jegyzetel, a közös fájlokat csak a PR előtt írja.
+- **Miért:** A végrehajtás már megbízható volt; az újramunka a későn látott kinézetből és folyamatból jött, a jóváhagyásra váró döntéseket pedig senki nem nézte át. A hosszabb spec haszna nem bizonyított, ezért a kapu kérdez, nem terjedelmet kér. Adatbázis az állapothoz nem készül: a gond a jegyzetek mérete és gondozása volt, nem a tárolásuk.
+- **Érinti:** `c-spec`, `d-unattended-run` (`run.py`, `PREAMBLE.md`), `b-save-work`, `a-resume-work`, `q-git-workflow`, `tests/test_unattended_run.py`. Spec: `docs/specs/2026-12-28-planning-gate-and-quick-run.md`, benne a mérés módja.
+
 ## 2026-12-24 · Az `agy` felügyelet nélkül: valódi útvonal, megtagadás-felismerés, sandbox-sablon
 - **Döntés:** A `run.py` feloldja a szimlinkeket; az `agy` megtagadott művelete figyelmeztetés és futtatóváltás; `run.py start` külön munkamenetben indít; SIGTERM és a `status` jelzi, ha az elosztó nem fut. Új `templates/start.sh`: bubblewrap sandbox, csak ebben (vagy konténerben, VM-ben) ajánlott a `bypassPermissions`. Az ügynökök platformonként külön, szűk eszközlistát kapnak.
 - **Miért:** Az első éles futás leállt. Mérés szerint az `auto` mód nem általában tiltja az írást: a szimlinken át megnyitott projekt fájljai számítottak külsőnek. A közös, `disallowedTools`-os ügynökfájl a Claude-ban publikáló és üzenetküldő eszközöket is adott volna a `reviewer`-nek.

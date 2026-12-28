@@ -44,5 +44,14 @@ The first real run with `agy` stopped at its first task, then used up three atte
 ## Parallel runs share a file, not a message board
 Choosing a quota is a fixed rule over a few facts, so the dispatchers apply it to a shared file at no token cost; agents negotiating it would spend the quota they try to save, and nobody would notice a wrong claim spreading. Each run holds a `flock` on its entry: the system releases it however the process dies, so no heartbeat or PID check is needed.
 
+## Planning, decisions and quick mode
+From five later runs of one project (82 tasks, all finished) and four other projects:
+- Execution was no longer the weak point. What had to be redone was a look and a basic flow the user first saw in the finished work; where a clickable sketch came first, the look was accepted at once. → A sample before the build (`c-spec`, planning gate), review points on what builds on taste.
+- One kind of privacy fault came back in several fixes within four days, until a test walked every table. → What must never happen is tested in the first task.
+- 72 of 94 logged decisions waited for approval. → `[ask]` and `[fyi]`, collected by the dispatcher, because a summary written by the last task is missing when the queue stops early.
+- Ambig-SWE (arXiv 2502.13069): asking wins back much of what an underspecified task loses, but models hardly ever ask unprompted; specific questions help, those the code answers do not. The user was simulated.
+- Against longer specs: in 88,052 pull requests (ESEM 2026, "Specification Artifacts ... Do Not Reduce Defects"; abstract read only) specs went with neither fewer defects nor less rework. They were mostly issue references, not specs written for agents. So the gate asks for a few answers, not for more text, and has to prove itself.
+- Quick mode gives up the questions, so it lowers the price of a wrong guess instead: certain work first, sketches for taste, commits that can be undone alone.
+
 ## Several accounts
 Anthropic Usage Policy: no creating multiple accounts "to avoid detection, circumvent product guardrails", no intentionally bypassing "restrictions, or guardrails established within our products", no services "that route requests through consumer subscriptions". Claude Code legal page: "Advertised usage limits ... assume ordinary, individual usage". Allowed: wait for the reset, a larger plan, usage credits, a Console API key at API rates.
