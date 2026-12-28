@@ -18,6 +18,19 @@ Ask, in one or two rounds (use the question tool if available), only what the co
 
 For a UI change or an architecture change, ask once for a picture if one exists: a mockup or sketch, a screenshot of the current state, a reference the user likes, a diagram or a photo of a whiteboard. Read it before you write the spec (`n-working-mode` §6 for the cost). In the spec, write in words what the picture decides (layout, states, components, boxes and arrows) and give its path; the session that implements the spec must not depend on reading the image again.
 
+### The planning gate, for a large change only
+A change is **large** if at least one holds: a new user flow or surface; several roles; the result is a matter of taste; it will run unattended. Any other change skips this part. The gate asks better questions, it does not make the spec longer.
+
+After exploring and before writing the spec, show the user one screen, written so that they only have to correct it:
+1. **Who does what:** for each role the steps of the flow, and where each step happens (which app, page or device).
+2. **Assumptions:** at most seven, the most expensive to get wrong first, each with the default you will use.
+3. **What must never happen:** for example "private data never leaves the device".
+
+Then:
+- **Something to see before the expensive part.** Where taste decides, make a clickable sketch, a still or a short sample first, in the real style and with realistic data. The full build starts only after the user has approved it. A description in words is not a sample.
+- **What must never happen becomes a test in the first task,** before the features. The test walks the whole surface (every table, every export, every endpoint), not one example, and fails when a new item is added without being covered.
+- **Aim for 10 to 20 minutes and at most two rounds.** Stop when no remaining question would change a task. Never ask what the code answers.
+
 ## 3. Write the spec
 To `docs/specs/<YYYY-MM-DD>-<slug>.md` (or where the project `AGENTS.md` / `CLAUDE.md` says), self-contained so a fresh session can execute it without this conversation:
 - **Goal:** one paragraph, and who it is for.
@@ -26,6 +39,8 @@ To `docs/specs/<YYYY-MM-DD>-<slug>.md` (or where the project `AGENTS.md` / `CLAU
 - **Design:** the files and interfaces involved, the data model changes, the pattern it follows (with a file reference), anything crossing repos (`q-git-workflow` §4).
 - **Tasks:** small, ordered, each one reviewable and committable on its own, each with its test.
 - **Verification:** the end-to-end check that proves the feature works (a command, a test, a scripted scenario, a screenshot comparison), and the privacy check result if it applies.
+- **Open questions:** empty, or each with the default you chose. An unattended run starts only from a spec in this state (its `quick` mode is the exception).
+
 Show the spec to the user. Their edits win.
 
 ## 4. Implement in a fresh session

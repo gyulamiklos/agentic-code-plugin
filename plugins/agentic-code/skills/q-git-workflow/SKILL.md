@@ -1,6 +1,6 @@
 ---
 name: q-git-workflow
-description: Use at the start of every task that touches a git repository (before the first edit, branch, commit, push or pull request), whenever a change may span several repositories, and when cleaning up branches. One change per repo and branch, syncing, commit style, permission rules for push and PR, branch cleanup and keeping docs true.
+description: Use at the start of every task that touches a git repository (before the first edit, branch, commit, push or pull request), whenever a change may span several repositories, when cleaning up branches, and when the user wants to work on several features at the same time. One change per repo and branch, syncing, commit style, permission rules for push and PR, branch cleanup, keeping docs true, and several features in parallel worktrees.
 ---
 
 # Git workflow
@@ -69,3 +69,10 @@ The local branch is yours, the remote is the team's.
 - **If stacking is unavoidable,** it breaks silently: when the lower PR merges and its branch stays, the upper PR can still be merged into that branch, and the default branch never gets the work. Name the order to the user, and retarget the upper PR before it is merged (`gh pr edit <n> --base <default>`).
 - **After every merge, check where the work landed.** `gh pr view <n> --json baseRefName,mergedAt` shows the base it merged into, and `git fetch && git merge-base --is-ancestor <head> origin/<default>` shows whether the default branch has the commits. When the base is not the default branch, say "merged into <base>", not "merged".
 - **Never state what the platform will do on its own** (retarget a PR, delete a branch, run a check, deploy) in a PR text, a plan or a reply unless you verified it in this repository, for example `gh api repos/<owner>/<repo> --jq .delete_branch_on_merge`. Otherwise write that you assume it and have not checked, or leave the claim out.
+
+## 9. Parallel threads
+A **thread** is one feature with its own branch, worktree and session, led by the user beside other threads. (`e-orchestrate` is different: one lead splits one spec.) Before you start, continue or close one, read `references/parallel-threads.md`. The rules that always hold:
+- Look for the feature among the running threads, remote branches and open PRs before starting it. Two sessions must not build the same thing.
+- Two threads do not change the same files in substance. If they would, one goes first.
+- On a thread, notes go into the thread's own spec, not into the state file or the decision log. (With shared notes, §4/b, their own rules hold instead.)
+- Threads are merged one at a time, with the check after each merge.
