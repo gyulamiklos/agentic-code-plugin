@@ -254,6 +254,66 @@ class Dispatcher(Base):
         self.assertEqual(self.run_py("run"), "finished")
         self.assertTrue(self.has("03-c.done"))
 
+    def note(self, tid, text):
+        os.makedirs(os.path.join(self.u, "notes"), exist_ok=True)
+        with open(os.path.join(self.u, "notes", tid + ".md"), "w") as f:
+            f.write(text)
+
+    def test_status_lists_the_decisions_for_the_user(self):
+        for tid in ("01-a", "02-b", "03-c", "04-d", "05-e"):
+            self.task(tid, "done" if tid != "05-e" else "half")
+        self.note("01-a", "Done.\n\n**Decisions**\n- [ask] The list is sorted by name | not date;\n  undo: revert abc1\n"
+                          "- [fyi] A helper moved\n\n**Shortcuts**\n- [ask] not a decision\n")
+        self.note("02-b", "## Decisions\n\n- no tag at all\n- [FYI] internal\n## Open\n- something\n")
+        self.note("03-c", "**Decisions:** none\n**Shortcuts:** none\n")
+        self.note("05-e", "**Decisions**\n* [ask] Half done, but decided\n")
+        self.run_py("run")
+        status = slurp(os.path.join(self.u, "STATUS.md"))
+        part = status.split("## For you to decide")[1]
+        self.assertIn("1. 01-a: The list is sorted by name | not date; undo: revert abc1\n", part)
+        self.assertIn("2. 02-b: no tag at all\n", part)
+        self.assertIn("3. 05-e: Half done, but decided\n", part)
+        self.assertNotIn("not a decision", part)
+        self.assertNotIn("something", part)
+        self.assertIn("without you: 2", part)
+        self.assertIn('No "Decisions" part in the note of: 04-d.', part)
+
+    def test_status_without_decisions(self):
+        self.task("01-a", "done")
+        self.note("01-a", "**Decisions**\n- none\n")
+        self.run_py("run")
+        part = slurp(os.path.join(self.u, "STATUS.md")).split("## For you to decide")[1]
+        self.assertIn("Nothing.", part)
+        self.assertNotIn("in the note of", part)
+
+    def test_an_unreadable_note_does_not_stop_the_run(self):
+        self.task("01-a", "done")
+        os.makedirs(os.path.join(self.u, "notes", "01-a.md"))
+        self.task("02-b", "done")
+        os.makedirs(os.path.join(self.u, "notes"), exist_ok=True)
+        with open(os.path.join(self.u, "notes", "02-b.md"), "wb") as f:
+            f.write(b"**Decisions**\n- [ask] \xff odd byte\n")
+        self.assertEqual(self.run_py("run"), "finished")
+        part = slurp(os.path.join(self.u, "STATUS.md")).split("## For you to decide")[1]
+        self.assertIn("odd byte", part)
+        self.assertIn("in the note of: 01-a.", part)
+
+    def test_a_decision_in_another_form_is_not_lost(self):
+        read = load_module().read_decisions
+        self.assertEqual(read("### Decisions\n1. [ask] One\n2) Two\n")[0], ["One", "Two"])
+        self.assertEqual(read("**Decisions**\n\nKept the old name.\nIt is shorter.\n")[0],
+                         ["Kept the old name. It is shorter."])
+        self.assertEqual(read("**Decisions:** [ask] Same line\n")[0], ["Same line"])
+        self.assertEqual(read("**Decisions:** None.\n"), ([], 0, True))
+        self.assertEqual(read("Decisions were hard.\n"), ([], 0, False))
+
+    def test_the_form_in_the_preamble_is_read_by_the_dispatcher(self):
+        preamble = slurp(os.path.join(TEMPLATE, "PREAMBLE.md"))
+        example = preamble.split("```")[1]
+        asks, fyi, found = load_module().read_decisions(example)
+        self.assertTrue(found)
+        self.assertEqual((len(asks), fyi), (1, 1))
+
     def test_pause_stops_before_claude_starts(self):
         self.task("01-a", "done")
         self.run_py("pause")

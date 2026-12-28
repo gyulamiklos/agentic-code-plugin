@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 TASKS = os.path.join(HERE, "tasks")
 STATE = os.path.join(HERE, "state")
 LOGS = os.path.join(HERE, "log")
+NOTES = os.path.join(HERE, "notes")
 SHARED = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agentic-code", "usage")
 DEFAULTS = {
     "workdir": "..",
@@ -513,6 +514,48 @@ def last_line(tid):
     return str(line).replace("|", "/").replace("\n", " ")[:120]
 
 
+def read_decisions(text):
+    """(the [ask] items, the number of [fyi] items, whether the note has a "Decisions" part at all).
+    An item without a tag counts as [ask]: showing one too many is cheaper than hiding one."""
+    items, found, inside = [], False, False
+    for line in text.splitlines():
+        head = re.match(r"\s*(?:#+\s*|\*\*)([^*:]+)[*:]*(.*)", line)
+        if head:
+            inside = head.group(1).strip().lower() == "decisions"
+            found = found or inside
+            line = head.group(2)
+        if not inside or not line.strip():
+            continue
+        bullet = re.match(r"\s*(?:[-*]|\d+[.)])\s+", line)
+        if bullet or not items:
+            items.append(line[bullet.end() if bullet else 0:].strip())
+        else:
+            items[-1] += " " + line.strip()
+    items = [i for i in items if i.lower().rstrip(".") != "none"]
+    fyi = [i for i in items if i.lower().startswith("[fyi]")]
+    return [re.sub(r"(?i)^\[ask\]\s*", "", i) for i in items if i not in fyi], len(fyi), found
+
+
+def decision_lines(rows):
+    asks, fyi, missing = [], 0, []
+    for tid, _, st in rows:
+        try:
+            with open(os.path.join(NOTES, tid + ".md"), encoding="utf-8", errors="replace") as f:
+                mine, n, found = read_decisions(f.read())
+        except OSError:
+            mine, n, found = [], 0, False
+        asks += ["%s: %s" % (tid, a) for a in mine]
+        fyi += n
+        if st == "done" and not found:
+            missing.append(tid)
+    lines = ["", "## For you to decide", ""]
+    lines += ["%d. %s" % (i, a) for i, a in enumerate(asks, 1)] or ["Nothing."]
+    lines += ["", "Internal choices made without you: %d ([fyi] in unattended/notes/)." % fyi]
+    if missing:
+        lines.append("No \"Decisions\" part in the note of: %s." % ", ".join(missing))
+    return lines
+
+
 def write_status(cfg, note=""):
     rows = table()
     ra = resume_after(cfg)
@@ -536,6 +579,7 @@ def write_status(cfg, note=""):
     for tid, _, st in rows:
         lines.append("| %s | %s | %s | %s | %s |" % (tid, st, read(tid + ".attempts", "0"), read(tid + ".runner"),
                                                    last_line(tid) if st != "done" else ""))
+    lines += decision_lines(rows)
     lines += ["", "Pause: `python3 unattended/run.py pause`. Resume: `python3 unattended/run.py resume`, then "
               "`python3 unattended/run.py loop` (or wait for the next cron tick). Approve a review point: "
               "`python3 unattended/run.py approve <id>`. Retry a failed task: `python3 unattended/run.py retry <id>`.", ""]
