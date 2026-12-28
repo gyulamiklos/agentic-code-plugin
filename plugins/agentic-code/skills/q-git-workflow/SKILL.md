@@ -74,5 +74,5 @@ The local branch is yours, the remote is the team's.
 A **thread** is one feature with its own branch, worktree and session, led by the user beside other threads. (`e-orchestrate` is different: one lead splits one spec.) Before you start, continue or close one, read `references/parallel-threads.md`. The rules that always hold:
 - Look for the feature among the running threads, remote branches and open PRs before starting it. Two sessions must not build the same thing.
 - Two threads do not change the same files in substance. If they would, one goes first.
-- On a thread, notes go into the thread's own spec, not into the state file or the decision log.
+- On a thread, notes go into the thread's own spec, not into the state file or the decision log. (With shared notes, §4/b, their own rules hold instead.)
 - Threads are merged one at a time, with the check after each merge.

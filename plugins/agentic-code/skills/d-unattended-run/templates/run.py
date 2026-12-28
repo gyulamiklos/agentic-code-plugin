@@ -514,39 +514,89 @@ def last_line(tid):
     return str(line).replace("|", "/").replace("\n", " ")[:120]
 
 
+TAG_RE = re.compile(r"[*`]*\[(ask|fyi)\][*`]*:?\s*", re.I)
+NOTE_PARTS = ("shortcuts", "done", "results", "result", "check", "checks", "checked", "left open", "open", "to look at", "notes")
+
+
+def heading(line):
+    """(level, name, rest) if the line opens a part of a note, else None. A bold name is level 7, a plain
+    "Name:" counts only for the parts we know; a bold name with text after it too, or it may be emphasis."""
+    m = re.match(r"\s*(#{1,6})\s+(.*)", line)
+    if m:
+        level, name, rest = len(m.group(1)), m.group(2), ""
+    else:
+        m = re.match(r"\s*(?:[-*]\s+)?\*\*([^*]+)\*\*(.*)", line) or re.match(r"()([A-Za-z ]+):\s*$", line)
+        if not m:
+            return None
+        level, name, rest = 7, m.group(1) or m.group(2), m.group(2) if m.group(1) else ""
+    name = re.sub(r"^[\d.)\s]+|[*:.\s]+$", "", name).lower()
+    known = name in NOTE_PARTS or re.match(r"decisions( made)?$", name)
+    rest = rest.lstrip(": ")
+    return (level, name, rest) if level < 7 or known or (m.group(1) and not rest) else None
+
+
 def read_decisions(text):
-    """(the [ask] items, the number of [fyi] items, whether the note has a "Decisions" part at all).
-    An item without a tag counts as [ask]: showing one too many is cheaper than hiding one."""
-    items, found, inside = [], False, False
-    for line in text.splitlines():
-        head = re.match(r"\s*(?:#+\s*|\*\*)([^*:]+)[*:]*(.*)", line)
-        if head:
-            inside = head.group(1).strip().lower() == "decisions"
-            found = found or inside
-            line = head.group(2)
-        if not inside or not line.strip():
+    """(the [ask] items, the number of [fyi] items, whether the note says anything about decisions).
+    A tagged item counts wherever it stands. In the "Decisions" part an item without a tag is an [ask]:
+    showing one too many is cheaper than hiding one."""
+    items, found = [], False
+    part = None    # the level of the "Decisions" heading while inside it
+    indent = None  # of the item the next lines may continue
+    blank = False  # after an empty line only a deeper line continues it
+    for line in text.expandtabs(4).splitlines():
+        if not line.strip():
+            blank = True
             continue
+        if line.strip().startswith("```"):
+            continue
+        after_blank, blank = blank, False
         bullet = re.match(r"\s*(?:[-*]|\d+[.)])\s+", line)
-        if bullet or not items:
-            items.append(line[bullet.end() if bullet else 0:].strip())
+        col = len(line) - len(line.lstrip())
+        body = line[bullet.end():] if bullet else line.strip()
+        lead = re.match(r"\*\*([^*]+)\*\*:?\s*(?=[*`]*\[(?:ask|fyi)\])", body, re.I)
+        tag = TAG_RE.match(body, lead.end() if lead else 0)
+        if tag:
+            name = lead.group(1).rstrip(": ") + ": " if lead else ""
+            if name.lower().startswith("decisions"):
+                name, part = "", 7
+            items.append([tag.group(1).lower(), name + body[tag.end():].strip()])
+            found, indent = True, col
+            continue
+        head = heading(line)
+        if head:
+            level, name, rest = head
+            indent = None
+            if name.startswith("decisions"):
+                part, found = level, True
+                if rest:
+                    items.append(["", rest.strip()])
+                    indent = col
+            elif part is not None and (level <= part or name in NOTE_PARTS):
+                part = None
+            continue
+        if indent is not None and (col > indent or not (bullet or after_blank)):
+            items[-1][1] += " " + body.strip()
+        elif part is not None:
+            items.append(["", body.strip()])
+            indent = col
         else:
-            items[-1] += " " + line.strip()
-    items = [i for i in items if i.lower().rstrip(".") != "none"]
-    fyi = [i for i in items if i.lower().startswith("[fyi]")]
-    return [re.sub(r"(?i)^\[ask\]\s*", "", i) for i in items if i not in fyi], len(fyi), found
+            indent = None
+    items = [(t, i) for t, i in items if not re.match(r"none( needed| made| in this task)?\.?$", i, re.I)]
+    return [i for t, i in items if t != "fyi"], len([t for t, _ in items if t == "fyi"]), found
 
 
 def decision_lines(rows):
     asks, fyi, missing = [], 0, []
     for tid, _, st in rows:
+        file = os.path.join(NOTES, tid + ".md")
         try:
-            with open(os.path.join(NOTES, tid + ".md"), encoding="utf-8", errors="replace") as f:
+            with open(file, encoding="utf-8", errors="replace") as f:
                 mine, n, found = read_decisions(f.read())
         except OSError:
             mine, n, found = [], 0, False
         asks += ["%s: %s" % (tid, a) for a in mine]
         fyi += n
-        if st == "done" and not found:
+        if not found and (st == "done" or os.path.exists(file)):
             missing.append(tid)
     lines = ["", "## For you to decide", ""]
     lines += ["%d. %s" % (i, a) for i, a in enumerate(asks, 1)] or ["Nothing."]

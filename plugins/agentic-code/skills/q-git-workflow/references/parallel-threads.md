@@ -5,7 +5,7 @@ Read this when the user wants to work on more than one feature at the same time,
 ## How many
 Start with two; more than three is not recommended. The narrow point is the user's review, not the agents. If two finished threads wait for review, propose reviewing them instead of starting another.
 
-An unattended run may go on in one thread while the user works in another. Runs share the subscriptions by themselves (`d-unattended-run` §8).
+An unattended run may go on in one thread while the user works in another. Runs share the subscriptions by themselves; the branch and the notes of a run in a thread are described there too (`d-unattended-run` §8).
 
 ## Before starting
 1. `git fetch`, then `git worktree list`, `git branch -a` and `gh pr list`. If the feature already exists somewhere, continue it there.

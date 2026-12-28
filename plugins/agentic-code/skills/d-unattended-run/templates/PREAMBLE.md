@@ -42,6 +42,6 @@ You are one session of an unattended run in {{PROJECT}} (`{{WORKDIR}}`). The use
 ## Finish (in this order, every time)
 1. The check: `{{CHECK}}`. Green, or the reason in your note if it is not your doing.
 2. `unattended/notes/<task id>.md`, 5 to 15 lines: what was done, where the results are, what is left open, what the user should look at, "Decisions", "Shortcuts".
-3. `{{STATE_FILE}}`: a short update of "Now" and "Next" (it stays one page).
-4. Commit (message style of the project). No push.
+3. Commit the work itself (message style of the project), without `{{STATE_FILE}}`, `{{DECISIONS_FILE}}` and the note, so that it can be reverted alone. No push.
+4. `{{STATE_FILE}}`: a short update of "Now" and "Next" (it stays one page). Leave its "Unattended run" line as it is. Commit it with the note and `{{DECISIONS_FILE}}` as a second commit.
 5. Last: `touch unattended/state/<task id>.done`. Only if the task's "Done when" holds. Otherwise stop without it: the dispatcher retries or the user decides.

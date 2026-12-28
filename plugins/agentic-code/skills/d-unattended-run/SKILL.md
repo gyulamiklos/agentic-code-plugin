@@ -93,6 +93,7 @@ Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to ap
 - The shared state is in `~/.local/state/agentic-code/usage/` (or under `$XDG_STATE_HOME`). A task frees its quota when it ends, a run removes its entry when it stops, and the last run clears the limits. What a crashed run left is removed by the next one; `usage reset` clears it by hand.
 - With parallel runs the later runners in the list get work more often: list only those good enough for that run's tasks.
 - `on_finish` runs when its own queue is empty, even if another run is still working: no shutdown there with parallel runs.
+- **In a parallel thread** (`q-git-workflow` §9) the run works in the thread's worktree, on a branch `unattended/<date>-<thread>` made from the thread's branch and merged back into it after the review. `{{STATE_FILE}}` and `{{DECISIONS_FILE}}` in the preamble are the thread's spec (its "Status" part).
 - The user's own interactive sessions are not seen, and neither is a run whose copied `run.py` is older than this feature, or one in a container without that folder mounted.
 
 **Several accounts at one provider: no.** Do not set up switching between Claude accounts, or between accounts of any one provider, to get past usage limits. Anthropic's Usage Policy forbids creating multiple accounts to circumvent product guardrails and bypassing restrictions in its products, its Claude Code terms say advertised limits assume ordinary, individual use, and tools that route requests through subscriptions are forbidden outright. Each runner here is the provider's own CLI, signed in by the user with their own account. Other allowed ways: wait for the reset (the dispatcher does), a larger plan, usage credits where the plan offers them, or a Console API key billed at API rates.
@@ -103,20 +104,20 @@ Tell the user how to pause, how to check (`unattended/STATUS.md`), and how to ap
 **Start**
 - The word `quick` is the user's yes: no task table to agree on, no planning gate. Say in one sentence what will go unreviewed, and do not argue.
 - Ask only if there is no goal, or if the work would cost money, touch production or touch data that cannot be restored: one message, then go on. Without an answer, leave that part out of the queue.
-- **Setup first, while the user is still there:** the branch, `unattended/`, the login of every runner, `self-test` and a green check, with the permissions this session needs to finish alone. Then write "You can leave now." in a message of its own. If something needs the user, say it before that line.
+- **Setup first, while the user is still there:** the branch, `unattended/`, the state file's "Unattended run" line with the words "quick run, waiting for review", the login of the runners, `self-test` and a green check, with the permissions this session needs to finish alone. Use Claude Code alone, or the `runners` list this project has already agreed on: quick mode does not send the code to another provider on its own. Then write "You can leave now." in a message of its own. If something needs the user, say it before that line.
 - Then explore, plan, write the tasks, run `plan`, commit, start, and stay until the first task is done (section 6).
 
 **The queue: a wrong guess must be cheap**
-- `unattended/briefs/assumptions.md`: who does what, the assumptions with their defaults, and what must never happen. Every task reads it.
+- `unattended/briefs/assumptions.md`: who does what, the assumptions with their defaults, what must never happen, and the three rules below on commits, schema and real data. Every task reads it, and it is the only place where the task sessions see them.
 - Order: (1) tests for what must never happen, and known bugs; (2) clear tasks a command can check; (3) where taste decides, only a sketch or two or three variants to choose from.
 - A task that builds on a taste decision or on a costly assumption gets `review: true`. The dispatcher sets it aside and goes on with the independent ones. `on_finish` does not run while such a task waits.
-- One task is one commit that can be reverted alone. The data schema only grows. Nothing runs on real data.
+- The work of one task is one commit that can be reverted alone (its notes are a second one). The data schema only grows. Nothing runs on real data.
 - Few certain tasks make a short queue. Do not fill the time.
 
 **What quick mode never drops:** the separate branch; no push, pull request or merge; the permissions and the sandbox of section 4; `self-test`; the honesty lines; no `.done` on a red check.
 
 **Afterwards**
-- The state file says "quick run, waiting for review" with the branch, until section 7 is done. No pull request from the branch before the user has gone through "For you to decide".
+- The words "quick run, waiting for review" stay in the state file until section 7 is done. No pull request from the branch before the user has gone through "For you to decide".
 - If an earlier quick run still waits for its review, mention it once before starting another. It does not block.
 
 ## Never

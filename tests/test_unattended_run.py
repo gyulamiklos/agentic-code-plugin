@@ -263,7 +263,7 @@ class Dispatcher(Base):
         for tid in ("01-a", "02-b", "03-c", "04-d", "05-e"):
             self.task(tid, "done" if tid != "05-e" else "half")
         self.note("01-a", "Done.\n\n**Decisions**\n- [ask] The list is sorted by name | not date;\n  undo: revert abc1\n"
-                          "- [fyi] A helper moved\n\n**Shortcuts**\n- [ask] not a decision\n")
+                          "- [fyi] A helper moved\n\n**Shortcuts**\n- not a decision\n")
         self.note("02-b", "## Decisions\n\n- no tag at all\n- [FYI] internal\n## Open\n- something\n")
         self.note("03-c", "**Decisions:** none\n**Shortcuts:** none\n")
         self.note("05-e", "**Decisions**\n* [ask] Half done, but decided\n")
@@ -281,10 +281,17 @@ class Dispatcher(Base):
     def test_status_without_decisions(self):
         self.task("01-a", "done")
         self.note("01-a", "**Decisions**\n- none\n")
+        self.task("02-b", "half")
         self.run_py("run")
         part = slurp(os.path.join(self.u, "STATUS.md")).split("## For you to decide")[1]
         self.assertIn("Nothing.", part)
         self.assertNotIn("in the note of", part)
+
+    def test_a_note_of_an_unfinished_task_without_decisions_is_named(self):
+        self.task("01-a", "half")
+        self.note("01-a", "Got half way.\n")
+        self.run_py("run")
+        self.assertIn("in the note of: 01-a.", slurp(os.path.join(self.u, "STATUS.md")))
 
     def test_an_unreadable_note_does_not_stop_the_run(self):
         self.task("01-a", "done")
@@ -306,6 +313,32 @@ class Dispatcher(Base):
         self.assertEqual(read("**Decisions:** [ask] Same line\n")[0], ["Same line"])
         self.assertEqual(read("**Decisions:** None.\n"), ([], 0, True))
         self.assertEqual(read("Decisions were hard.\n"), ([], 0, False))
+        for head in ("## 5. Decisions", "**Decisions made**", "Decisions:", "- **Decisions:**", "**Decisions**:"):
+            self.assertEqual(read(head + "\n- [ask] One\n- Two\n"), (["One", "Two"], 0, True), head)
+
+    def test_an_ask_item_is_never_lost(self):
+        read = load_module().read_decisions
+        for text, asks, fyi in (
+                ("## Decisions\n### Needs you\n- [ask] A\n- B\n### Internal\n- [fyi] C\n", ["A", "B"], 1),
+                ("## Decisions\n**Storage:** [ask] SQLite\n**Names:** [fyi] short\n", ["Storage: SQLite"], 1),
+                ("**Decisions**\n- [ask] Sorted\n  **not** by date, see\n#12 for why\n- [ask] B\n",
+                 ["Sorted **not** by date, see #12 for why", "B"], 0),
+                ("**Decisions**\n[fyi] B\n[ask] A\n", ["A"], 1),
+                ("**Decisions**\n- [fyi] B\n\n[ask] A\n", ["A"], 1),
+                ("**Shortcuts**\n- none\n- [ask] In the wrong part\n- a shortcut\n", ["In the wrong part"], 0)):
+            self.assertEqual(read(text), (asks, fyi, True), text)
+
+    def test_the_list_stays_short(self):
+        read = load_module().read_decisions
+        for text, asks, fyi in (
+                ("**Decisions**\n- [ask] X\n  - other way: Y\n  - undo: Z\n", ["X other way: Y undo: Z"], 0),
+                ("**Decisions**\n- [fyi] X\n    - why: Y\n- **[fyi]** Z\n- `[fyi]` W\n", [], 3),
+                ("**Decisions**\n```\n- [ask] X\n```\n", ["X"], 0),
+                ("**Decisions**\n- none needed\n- **Shortcuts:** many\n- more\n", [], 0),
+                ("**Decisions**\n- [ask] X\nShortcuts:\n- more\n", ["X"], 0),
+                ("**Decisions**\n- [ask] X\n\n**What was done**\n- more\n", ["X"], 0),
+                ("**Decisions**\n- None of the old links work now\n", ["None of the old links work now"], 0)):
+            self.assertEqual(read(text), (asks, fyi, True), text)
 
     def test_the_form_in_the_preamble_is_read_by_the_dispatcher(self):
         preamble = slurp(os.path.join(TEMPLATE, "PREAMBLE.md"))
