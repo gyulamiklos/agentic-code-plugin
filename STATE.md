@@ -6,7 +6,7 @@ Frissítve: 2026-12-28. Egy oldal maradjon: a `b-save-work` írja át, az `a-res
 Az `agentic-code` többplatformos (Claude Code + Antigravity) plugin forrása (skillek, ügynökök, guard hook, `f-project-setup` sablonok).
 
 ## Most
-- **0.12.0 a `feat/planning-gate` ágon, helyben, push és PR nélkül:** tervezési kapu (`c-spec`), `d-unattended-run quick`, döntéslista a `STATUS.md`-ben, párhuzamos szálak (`q-git-workflow` 9.), méretkorlát a mentésnél. Spec: `docs/specs/2026-12-28-planning-gate-and-quick-run.md`. Kipróbálva mintaprojektben, Claude Code-dal; Antigravityben még nem. A projektekbe korábban bemásolt `run.py` és `PREAMBLE.md` fájlokat cserélni kell.
+- **0.12.0:** tervezési kapu (`c-spec`), `d-unattended-run quick`, döntéslista a `STATUS.md`-ben, párhuzamos szálak (`q-git-workflow` 9.), méretkorlát a mentésnél. Spec: `docs/specs/2026-12-28-planning-gate-and-quick-run.md`. Kipróbálva mintaprojektben, Claude Code-dal; Antigravityben még nem. A projektekbe korábban bemásolt `run.py` és `PREAMBLE.md` fájlokat cserélni kell.
 - **0.11.1:** az első éles `agy`-s futás tanulságai: valódi útvonal szimlink helyett, a megtagadott művelet felismerése, `run.py start`, `start.sh` sandbox-sablon, platformonkénti ügynökfájlok (`agents/`, `claude-agents/`). Három hosszú futás hibátlanul lement vele (29 feladat); a korábban bemásolt `run.py` és `start.sh` fájlokat a projektekben cserélni kell.
 - **0.11.0:** a párhuzamos felügyelet nélküli futások közös, gépi keret-állapotból választanak előfizetést (`run.py usage`). Spec: `docs/specs/2026-12-24-unattended-shared-usage.md`. Két valódi CLI-s párhuzamos futás még nem volt.
 - **0.10.0:** a `d-unattended-run` limitnél másik szolgáltató előfizetésén folytatja (`runners`: Claude Code, majd Antigravity Claude- és Gemini-modellel). Spec: `docs/specs/2026-12-24-unattended-runner-fallback.md`. Valóban kimerült `agy`-keretet még nem láttunk, csak szimulált teszt fedi.
@@ -18,7 +18,6 @@ Az `agentic-code` többplatformos (Claude Code + Antigravity) plugin forrása (s
 - Gyula: az eszközökön `/plugin marketplace update agentic-code-plugin`.
 
 ## Következő lépés
-- A 0.12.0 pusholása és PR-ja (Gyula engedélye kell hozzá).
 - A 0.12.0 mérése 2027-01-25-én vagy három nagy feature után: a mérőszámok a specben.
 - Ágensek összehasonlítása saját, valódi feladatokon (hiba, felület, refaktor, átnézés): még nincs terv.
 0. Az első valódi, több futtatós éjszakai futás után: megnézni a naplóban, mit ír az `agy` kimerült keretnél, és felvenni a `LIMIT_SAMPLES`-be.
