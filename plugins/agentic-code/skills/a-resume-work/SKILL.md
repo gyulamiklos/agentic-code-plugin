@@ -13,11 +13,13 @@ Get back into the project with as few tokens as possible, then confirm the plan 
    Read **only** the state file (`STATE.md`, or the one `AGENTS.md` / `CLAUDE.md` names). Don't read decisions, bugs or session logs unless the state file or the topic ($ARGUMENTS) points to them.
 3. Check that the state is still true, cheaply:
    - `git -C <repo> fetch --quiet` and `git -C <repo> status -sb` for each repo the state mentions: current branch, ahead/behind, uncommitted files;
+   - `git -C <repo> worktree list`: if there are other worktrees with a thread of the user's (`q-git-workflow` §9), read only the "Status" part of each one's spec, and leave out worktrees of a run or of `e-orchestrate`;
    - for every PR the state lists as open: `gh pr view <n> --json state,mergedAt,baseRefName` (if `gh` is available); a merged PR whose base is not the default branch has not reached it: check with `git merge-base --is-ancestor <head> origin/<default>` and say so;
    - if the state is older than the code (a branch merged, a PR closed), the code wins: say so, and offer to update the state at the next `/agentic-code:b-save-work`.
 4. Reply in the user's language, in at most ten lines:
    - where things stand (one or two lines);
    - what changed since the state was written (merges, new commits by others);
+   - with parallel threads, one line for each: branch, where it stands, what waits for the user. Two finished threads waiting for review come before any new work;
    - the next step from the state file, or for $ARGUMENTS the first concrete step;
    - anything blocking (a question waiting for the user, a failing check);
    - with shared notes: the "waiting for you" items first, at most five, each in a few words; if the digest says OWNERLESS or TIDY, one line pointing to `/agentic-code:h-tidy-notes`.
